@@ -1,0 +1,16 @@
+# data and experiment outputs stay out of git
+data/
+wandb/
+*.nwb
+
+# python
+.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# macOS
+.DS_Store
+data/
+.venv/
+__pycache__/

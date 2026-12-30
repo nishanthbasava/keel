@@ -1,0 +1,5 @@
+# Phase 0: data loading and inspection.
+# falcon-challenge pulls in torch, pynwb, dandi, scikit-learn, pandas.
+falcon-challenge
+wandb
+numpy
