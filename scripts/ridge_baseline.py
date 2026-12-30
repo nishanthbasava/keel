@@ -10,10 +10,10 @@ to the current velocity:
     v_t  ~=  b + sum_{k=0}^{L-1} W_k @ x_{t-k}
 
 It is causal: the prediction at bin t only uses bins <= t. The weights come
-from ridge regression fit on the held-in sessions. The model is then scored
+from ridge regression fit on held-in-calib. The model is then scored
 
-  1. on held-in validation data (same days it trained on), and
-  2. zero-shot on the held-out sessions (later days, no adaptation).
+  1. on held-in-minival (short held-back slices of the days it trained on), and
+  2. zero-shot on held-out-calib (later days, no adaptation).
 
 The gap between 1 and 2 is the drift penalty the rest of Keel tries to close.
 """
@@ -148,46 +148,36 @@ def mean_r2(scores: dict[str, float]) -> float:
     return float(np.mean(list(scores.values())))
 
 
-def split_train_val(held_in: list[Recording]) -> tuple[list[Recording], list[Recording]]:
-    """Hold out the last block of each held-in session for validation."""
-    last = {}
-    for rec in held_in:  # already sorted, so the last one seen per session wins
-        last[rec.session] = rec.name
-    train = [r for r in held_in if r.name != last[r.session]]
-    val = [r for r in held_in if r.name == last[r.session]]
-    return train, val
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--data-dir", type=Path, default=Path("data/000954"))
     parser.add_argument("--n-lags", type=int, default=20, help="history in 20 ms bins (20 = 400 ms)")
     args = parser.parse_args()
 
-    held_in = load_split(args.data_dir, "held-in-calib")
+    train = load_split(args.data_dir, "held-in-calib")
+    val = load_split(args.data_dir, "held-in-minival")
     held_out = load_split(args.data_dir, "held-out-calib")
-    if not held_in or not held_out:
+    if not (train and val and held_out):
         raise SystemExit(
-            f"Missing held-in/held-out .nwb files under {args.data_dir}. "
+            f"Missing .nwb files for one of the H1 splits under {args.data_dir}. "
             "Run scripts/download_h1.sh first."
         )
 
-    train, val = split_train_val(held_in)
-    print(f"train {len(train)} recordings, val {len(val)}, held-out {len(held_out)}")
+    print(f"train {len(train)} recordings, minival {len(val)}, held-out {len(held_out)}")
     print(f"features: {train[0].spikes.shape[1]} channels x {args.n_lags} lags\n")
 
     model = WienerFilter(args.n_lags).fit(train)
 
-    # Pick the ridge strength on held-in validation only; held-out stays untouched.
+    # Pick the ridge strength on minival only; held-out stays untouched.
     val_r2 = {alpha: mean_r2(r2_by_session(model.solve(alpha), val)) for alpha in ALPHAS}
     for alpha, score in val_r2.items():
-        print(f"  alpha {alpha:8.0e}   held-in val R2 {score:.3f}")
+        print(f"  alpha {alpha:8.0e}   held-in minival R2 {score:.3f}")
     best_alpha = max(val_r2, key=val_r2.get)
     model.solve(best_alpha)
     print(f"\nbest alpha {best_alpha:.0e}\n")
 
     results = {
-        "held-in val": r2_by_session(model, val),
+        "held-in minival": r2_by_session(model, val),
         "held-out zero-shot": r2_by_session(model, held_out),
     }
     for label, scores in results.items():
@@ -196,7 +186,7 @@ def main() -> None:
             print(f"  {session:<4} {score:6.3f}")
         print()
 
-    gap = mean_r2(results["held-in val"]) - mean_r2(results["held-out zero-shot"])
+    gap = mean_r2(results["held-in minival"]) - mean_r2(results["held-out zero-shot"])
     print(f"drift gap (held-in minus held-out): {gap:.3f}")
 
 
