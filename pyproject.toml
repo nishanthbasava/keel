@@ -1,0 +1,12 @@
+# Tool config only; dependencies live in requirements.txt.
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["scripts"]  # lets tests do `import ridge_baseline`
+
+[tool.ruff]
+line-length = 110
+src = ["scripts"]  # treat scripts/ modules as first-party when sorting imports
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]  # pycodestyle errors, pyflakes, import order
