@@ -195,7 +195,7 @@ Remaining gap to held-in minival: **0.204** (blend), from 0.340 zero-shot.
 ## 2027-01-01: Correction, minival is a prefix of calib
 
 Commands: `python scripts/ridge_baseline.py`, `python scripts/fewshot_ridge.py`
-(commit `TBD`)
+(commit `54a3351`)
 
 A first GRU run scored 0.949 on held-in minival, far above anything in the
 FALCON paper (NDT2 Multi, their best, reaches 0.68 held-in on H1). That led to
@@ -238,7 +238,7 @@ Corrected numbers (old → new):
 
 ## 2027-01-01: Phase 3, GRU baseline
 
-Command: `python scripts/gru_baseline.py` (commit `TBD`)
+Command: `python scripts/gru_baseline.py` (commit `54a3351`)
 
 **Setup**
 
