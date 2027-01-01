@@ -16,6 +16,7 @@ FALCON metric.
 | GRU, hidden 256 | 0.602 | 0.206 | — | 0.395 |
 | GRU + per-session read-ins | 0.632 | 0.159 | 0.263 | 0.368 |
 | + per-day strategy selection | 0.632 | — | 0.316 | 0.316 |
+| GRU smooth4-h512 (sweep best) | 0.680 | 0.164 | — | 0.516 |
 
 Numbers from the 2027-01-01 correction onward: minival bins are excluded from
 training (see that entry; it supersedes the raw numbers in Phases 1–2).
@@ -526,3 +527,57 @@ Command: `python scripts/strategy_select.py` (commit `e66db84`)
   (NoMAD/CycleGAN-style) on top of read-ins.
 - Deployment glue: fold strategy selection into the Phase 6 real-time path
   (run all candidates on the calibration block, ship the tail winner).
+
+---
+
+## 2027-01-01: Phase 8, GRU input and capacity sweep
+
+Command: `python scripts/sweep_gru.py` (commit `aa0902e`)
+
+**Setup**
+
+Six configs, each trained with the exact Phase 3 recipe (seed 0, early stop
+on leak-free minival), varying only the input transform and capacity.
+Selection on minival only; zero-shot is reported but never drives selection.
+Both transforms (causal EMA smoothing, sqrt) are causal and O(channels) per
+bin, so any winner streams through the Phase 6 path unchanged.
+
+**Results**
+
+| Config | Held-in minival $R^2$ | Held-out zero-shot $R^2$ |
+|---|---|---|
+| base (raw counts, hidden 256) | 0.602 | **0.206** |
+| smooth4 (80 ms EMA) | 0.654 | 0.151 |
+| smooth8 (160 ms EMA) | 0.651 | 0.061 |
+| smooth4-sqrt | 0.656 | 0.187 |
+| smooth4-h512 (dropout 0.3) | **0.680** | 0.164 |
+| smooth4-wd (1e-4) | 0.667 | 0.146 |
+
+Selected on minival: smooth4-h512, saved to `runs/gru_sweep.pt`.
+Its drift gap: 0.516 (base: 0.395).
+
+**Reading**
+
+- **Every tweak that lifts held-in hurts zero-shot.** Held-in climbs
+  0.602 → 0.654–0.680, and transfer drops 0.206 → 0.061–0.187, monotonically
+  worse with heavier smoothing. Smoothed, higher-SNR inputs let the model
+  fit each training day's specific rate structure more tightly; raw-count
+  shot noise was acting as implicit regularisation against day shift.
+- smooth4-h512's held-in 0.680 matches NDT2 Multi's published held-in on
+  H1's hidden eval — capacity is not the bottleneck. The bottleneck is that
+  nothing in held-in training rewards cross-day invariance.
+- A benchmark trap worth naming: selecting on held-in minival (the only
+  honest local criterion) picks the *worst*-transferring family. Zero-shot
+  cannot be selected for locally without touching held-out data.
+- For deployment this does not immediately change anything: Phase 7's
+  adaptation stack sits on the base GRU, which is also the best zero-shot
+  model. The open question is whether smooth4-h512 plus per-day read-in
+  adaptation beats 0.316 — adaptation may recover exactly the day-shift
+  sensitivity that smoothing introduces.
+
+**Next**
+
+- Retrain read-ins on smooth4-h512 and rerun per-day strategy selection: does
+  higher capacity pay once each day gets its own input transform?
+- Training-time augmentation for transfer (per-channel gain/offset jitter,
+  channel dropout) to reward day-invariance directly in held-in training.
