@@ -17,6 +17,7 @@ FALCON metric.
 | GRU + per-session read-ins | 0.632 | 0.159 | 0.263 | 0.368 |
 | + per-day strategy selection | 0.632 | — | 0.316 | 0.316 |
 | GRU smooth4-h512 (sweep best) | 0.680 | 0.164 | — | 0.516 |
+| smooth4-h512 + read-ins + selection | 0.692 | — | 0.151 | 0.541 |
 
 Numbers from the 2027-01-01 correction onward: minival bins are excluded from
 training (see that entry; it supersedes the raw numbers in Phases 1–2).
@@ -581,3 +582,61 @@ Its drift gap: 0.516 (base: 0.395).
   higher capacity pay once each day gets its own input transform?
 - Training-time augmentation for transfer (per-channel gain/offset jitter,
   channel dropout) to reward day-invariance directly in held-in training.
+
+---
+
+## 2027-01-01: Phase 9, read-ins and selection on the smoothed backbone
+
+Commands: `python scripts/readin_gru.py --smooth 4 --hidden 512 --dropout 0.3
+--out runs/readin_smooth.pt`, then
+`python scripts/strategy_select.py --checkpoint runs/readin_smooth.pt`
+(commit `fc0b439`)
+
+Answers Phase 8's open question: per-day adaptation does **not** recover what
+smoothing and capacity cost in transfer. The raw-count stack stays deployed.
+
+**Setup**
+
+- Phase 4's read-in training and Phase 7's four-way selection, rerun with
+  the sweep winner's recipe (80 ms EMA inputs, hidden 512, dropout 0.3).
+  `readin_gru.py` gained `--smooth/--sqrt` (recorded in the checkpoint);
+  `strategy_select.py` applies the checkpoint's transform to the GRU
+  candidates while ridge-recenter stays on raw counts.
+
+**Results** (means over S6–S12; raw-backbone values from Phase 7)
+
+| | Raw backbone | Smoothed h512 |
+|---|---|---|
+| Held-in minival | 0.632 | **0.692** |
+| ridge-recenter | 0.125 | 0.125 |
+| zs-mean | 0.160 | -0.084 |
+| restats | 0.199 | 0.100 |
+| read-in | 0.249 | 0.168 |
+| **Selected (tail)** | **0.316** | 0.151 |
+| Oracle | 0.333 | 0.303 |
+
+**Reading**
+
+- Held-in keeps climbing (0.692, best yet) and held-out keeps falling —
+  every GRU candidate transfers worse on the smoothed backbone, even after
+  per-day adaptation. The day-shift sensitivity that smoothing and capacity
+  introduce runs deeper than a per-day linear input map can undo.
+- Worse than the averages: **the calibration tail stopped predicting eval.**
+  Selection hits the per-day oracle on only 3 of 7 days (6 of 7 on raw) and
+  twice deploys a disaster — S9 picks a candidate whose tail said 0.353 and
+  whose eval is -0.512. Long-memory smoothed features make the ~10 s tail
+  far less representative of the rest of the day, so the selection
+  machinery degrades together with the thing it selects over.
+- The S6 single-day record (read-in 0.570) shows the smoothed backbone can
+  be excellent when the day cooperates; it is the variance that kills it.
+- Deployment verdict: raw counts, hidden 256, read-ins + tail selection
+  (0.316) remains the configuration. Smoothing is a held-in-only win, and
+  Phase 8's trade-off is now confirmed on the full adaptation stack.
+
+**Next**
+
+- Training-time augmentation for transfer (per-channel gain/offset jitter,
+  channel dropout) on the raw backbone — reward day-invariance directly.
+- Within-day drift: S9's tail-vs-eval collapse suggests running the Phase 5
+  monitor *during* the day and re-triggering adaptation, not just at the
+  morning calibration block.
