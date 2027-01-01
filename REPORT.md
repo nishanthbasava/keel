@@ -35,6 +35,52 @@ costs 4 us per 20 ms bin.
 
 ---
 
+## Conclusions (as of 2027-01-01, phases 0–13)
+
+**The result.** On FALCON H1's local proxy, few-shot held-out R² went from
+0.055 (honest ridge zero-shot) to **0.343 ± 0.010** with a recipe that is
+almost embarrassingly simple: a GRU trained with drift-shaped augmentation,
+per-session linear read-ins, and per-day recalibration that is nothing but a
+z-scoring stats refresh from ~50 s of unlabeled data — no labels, no
+gradient steps on the new day. For context, the FALCON paper's few-shot
+unsupervised baselines sit at 0.12–0.13 on H1 and its fully supervised NDT2
+at 0.52 (on the hidden eval; our numbers are a local proxy).
+
+**The mechanism, established step by step.** Cross-day drift here is mostly
+an input mean shift (Phase 2: refitting 7 bias terms captured most of what
+calibration data offers; Phase 5: an unsupervised input-shift score tracks
+actual decoder damage at r = −0.82). That diagnosis made every later choice:
+adapt stats, not weights (Phases 11–12); train the backbone to be invariant
+to exactly the measured shift (Phase 10, σ_off ≈ 2× the observed drift — the
+only intervention that improved held-in and transfer together); and monitor
+the shift for free in the control loop (4 µs/bin).
+
+**What failed, and why that's in the recipe too.** Optimising held-in was
+actively harmful: smoothing and capacity lifted minival to 0.692 while
+transfer collapsed (Phases 8–9), because nothing in held-in training rewards
+day-invariance. Per-day *learned* adaptation (read-ins) and per-day
+*strategy selection* both looked like winners single-seed and both lost to
+plain restats once seed variance existed (multi-seed entry) — the two most
+important corrections in this report came from checking against published
+numbers (the minival leak) and from running seeds (selection vs restats).
+
+**The system.** `DeployedDecoder` (Phase 13) is the deliverable: calibrate
+on the morning block, then one `step(bin)` per 20 ms returning velocity,
+drift score, and alarm — streamed output bit-equal to the offline numbers
+above, p99 latency 0.6% of the bin budget on one CPU thread. Training,
+multi-seed sweeps (k8s Jobs writing JSON to a shared volume), and validation
+run on the cluster; the decoder runs next to the signal source; an HTTP
+wrapper (`scripts/serve.py`) serves offline scoring, one replica per stream.
+
+**Open directions.** Unsupervised per-day alignment (NoMAD/CycleGAN-style)
+on the augmented backbone is the one untried idea with clear headroom toward
+the 0.273 gap; a FALCON submission would convert these local-proxy numbers
+into leaderboard ones; and within-day adaptation (Phase 12, a structural
+null here — eval recordings are ~50 s) becomes testable only with
+longer-session data.
+
+---
+
 ## 2026-12-30: Phase 0, data inspection
 
 Command: `python scripts/inspect_h1.py` (commit `52e1142`)
