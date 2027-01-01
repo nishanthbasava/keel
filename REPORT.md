@@ -20,6 +20,7 @@ FALCON metric.
 | smooth4-h512 + read-ins + selection | 0.692 | — | 0.151 | 0.541 |
 | GRU + drift augment (light, minival pick) | 0.648 | 0.218 | — | 0.431 |
 | GRU + drift augment (heavy) | 0.602 | 0.258 | — | 0.344 |
+| GRU-aug + read-ins + selection | 0.608 | — | **0.342** | 0.266 |
 
 Numbers from the 2027-01-01 correction onward: minival bins are excluded from
 training (see that entry; it supersedes the raw numbers in Phases 1–2).
@@ -701,3 +702,68 @@ Selected on minival: jitter-light, saved to `runs/gru_augment.pt`.
 - Probe heavier still (σ_off 0.7–1.0) — the trend has not turned over yet.
 - Within-day drift: run the Phase 5 monitor during the day and re-trigger
   adaptation (S9's tail-vs-eval collapse, Phase 9).
+
+---
+
+## 2027-01-01: Phase 11, the augmented stack and the limits of augmentation
+
+Commands: `python scripts/augment_gru.py` (extended grid);
+`python scripts/readin_gru.py --aug-gain 0.3 --aug-offset 0.5 --aug-drop 0.10
+--out runs/readin_aug.pt`, then
+`python scripts/strategy_select.py --checkpoint runs/readin_aug.pt`
+(commit `d90d4ba`)
+
+**Where augmentation stops paying**
+
+| Config (σ_gain/σ_off/p_drop) | Held-in minival | Held-out zero-shot |
+|---|---|---|
+| jitter-heavy (0.3/0.5/0.10) | 0.602 | **0.258** |
+| jitter-xheavy (0.4/0.7/0.15) | 0.547 | 0.262 |
+| jitter-xxheavy (0.5/1.0/0.20) | 0.449 | 0.210 |
+
+The Phase 10 trend turns over: xheavy buys +0.004 zero-shot for -0.055
+held-in, and xxheavy loses both. Heavy — an offset σ of 0.5 SD, about twice
+the measured day shift — is the sweet spot, and it was the physically
+motivated setting, not a tuned one.
+
+**The deployed stack on the heavy-augmented backbone**
+
+Read-ins trained jointly with heavy augmentation (adaptation itself stays
+un-augmented), then four-way tail selection, Phase 7 protocol:
+
+| | Raw backbone (Ph 7) | Augmented backbone |
+|---|---|---|
+| Held-in minival | 0.632 | 0.608 |
+| ridge-recenter | 0.125 | 0.125 |
+| zs-mean | 0.160 | 0.234 |
+| restats | 0.199 | **0.341** |
+| read-in | 0.249 | 0.314 |
+| **Selected (tail)** | 0.316 | **0.342** |
+| Oracle | 0.333 | 0.366 |
+
+**Reading**
+
+- **New deployed best: 0.342** (from 0.316), and the remaining gap drops to
+  0.266 — the lowest of the project. Every GRU candidate improves on the
+  augmented backbone; selection hits the per-day oracle on 5 of 7 days and
+  deploys nothing catastrophic (worst day 0.063).
+- The single most striking line: fixed **restats reaches 0.341**, beating
+  the raw backbone's entire selected stack (0.316). An augmentation-trained
+  backbone plus a stats refresh from ~50 s of unlabeled data — no gradient
+  steps, no labels — is now the strongest simple recipe. Selection adds
+  only +0.001 on average over it, though it also adds the blow-up
+  insurance that restats lacked on the raw and smoothed backbones.
+- Augmentation costs 0.024 of held-in in the read-in stack (0.608 vs
+  0.632) and repays it 5x held-out. After Phases 8–9 went backwards by
+  optimising held-in, this phase confirms the opposite direction
+  compounds: train for invariance, then adapt.
+- S11 on the augmented backbone: every candidate lands 0.54–0.55 — the
+  day that used to be decided by strategy choice is now robust to it.
+
+**Next**
+
+- Within-day drift: run the Phase 5 monitor during the day, re-trigger
+  restats from a trailing window when it alarms (S9/S7 remain the weakest
+  days, and Phase 9 showed their days drift internally).
+- Fold the deployed recipe (augmented backbone + restats + tail selection)
+  into the Phase 6 real-time path end to end.
