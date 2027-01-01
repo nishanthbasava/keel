@@ -20,10 +20,14 @@ FALCON metric.
 | smooth4-h512 + read-ins + selection | 0.692 | — | 0.151 | 0.541 |
 | GRU + drift augment (light, minival pick) | 0.648 | 0.218 | — | 0.431 |
 | GRU + drift augment (heavy) | 0.602 | 0.258 | — | 0.344 |
-| GRU-aug + read-ins + selection | 0.608 | — | **0.342** | 0.266 |
+| GRU-aug + read-ins + selection | 0.608 | — | 0.342 | 0.266 |
+| **GRU-aug + restats (5 seeds)** | 0.616 ± 0.009 | — | **0.343 ± 0.010** | 0.273 |
 
 Numbers from the 2027-01-01 correction onward: minival bins are excluded from
 training (see that entry; it supersedes the raw numbers in Phases 1–2).
+Rows above the last are single-seed; the multi-seed entry below shows several
+of them were within seed noise, and the deployed recipe is now
+**augmented backbone + restats** (tail selection underperforms it across seeds).
 
 Drift monitor (Phase 5): day-level input-shift score separates every held-out
 day from every held-in day, correlates -0.82 with the GRU's actual R2, and
@@ -767,3 +771,52 @@ un-augmented), then four-way tail selection, Phase 7 protocol:
   days, and Phase 9 showed their days drift internally).
 - Fold the deployed recipe (augmented backbone + restats + tail selection)
   into the Phase 6 real-time path end to end.
+
+---
+
+## 2027-01-01: Multi-seed validation, 5 seeds per headline config
+
+Command: seeds 0–4 of `gru_baseline`, `augment_gru --only jitter-heavy`,
+`readin_gru --aug-gain 0.3 --aug-offset 0.5 --aug-drop 0.10`, and
+`strategy_select` per checkpoint — the same entry points `k8s/sweep-job.yaml`
+runs, aggregated with `scripts/collect_results.py` (commit `1918b8c`).
+
+Everything before this entry is single-seed (seed 0). Mean ± std over 5 seeds:
+
+| Quantity | Seed 0 | 5 seeds |
+|---|---|---|
+| Base GRU, held-in minival | 0.602 | 0.627 ± 0.018 |
+| Base GRU, zero-shot | 0.206 | 0.169 ± 0.014 |
+| Jitter-heavy, zero-shot | 0.258 | 0.245 ± 0.027 |
+| Aug read-in model, held-in minival | 0.608 | 0.616 ± 0.009 |
+| zs-mean | 0.234 | 0.259 ± 0.022 |
+| **restats** | 0.341 | **0.343 ± 0.010** |
+| read-in | 0.314 | 0.327 ± 0.022 |
+| Selected (tail) | 0.342 | 0.312 ± 0.016 |
+| Oracle | 0.366 | 0.373 ± 0.014 |
+
+**Reading**
+
+- **The augmentation gain is solid**: zero-shot 0.245 ± 0.027 vs
+  0.169 ± 0.014, a +0.076 difference at roughly five standard errors — and
+  larger than Phase 10 reported, because base's single-seed 0.206 was the
+  best of its five seeds. Seed 0 flattered the unaugmented baseline.
+- **Tail selection underperforms fixed restats across seeds**
+  (0.312 ± 0.016 vs 0.343 ± 0.010); their seed-0 tie (0.342 vs 0.341) was
+  noise. The failure is systematic: the tail misroutes S8 to ridge-recenter
+  on every seed (eval 0.063 where restats gets 0.175 ± 0.032). And on the
+  augmented backbone restats no longer needs insurance — no negative
+  session in 35 day-seed evaluations (worst: S8 0.175 ± 0.032).
+- **Deployed recipe is now: augmented backbone + restats.** Label-free,
+  no per-day gradient steps, 0.343 ± 0.010, gap 0.273. Selection's residual
+  value would be a restats-by-default variant (switch only on a large tail
+  margin); park that unless a future backbone reintroduces instability.
+- Per-day zero-shot variance is large (S7 ± 0.128 across seeds), so
+  single-seed day-level comparisons in earlier phases are noise-dominated.
+  From here, every new number gets seeds via the sweep path.
+
+**Next**
+
+- Phase 12, within-day recalibration: monitor-triggered restats from a
+  trailing window, measured against 0.343 ± 0.010 with seeds from the start.
+- Phase 13: fold augmented backbone + restats into the real-time path.
