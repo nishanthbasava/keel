@@ -50,6 +50,7 @@ from ridge_baseline import (
     r2_by_session,
     session_index,
 )
+from sweep_gru import transform_recordings
 
 
 def identity_readin(n_channels: int) -> nn.Linear:
@@ -194,6 +195,8 @@ def main() -> None:
     parser.add_argument("--val-frac", type=float, default=0.2)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--device", default="cpu")
+    parser.add_argument("--smooth", type=int, default=0, help="causal EMA halflife in bins (0 = raw)")
+    parser.add_argument("--sqrt", action="store_true", help="sqrt(counts) before smoothing")
     parser.add_argument("--out", type=Path, default=Path("runs/readin_gru.pt"))
     args = parser.parse_args()
 
@@ -210,6 +213,9 @@ def main() -> None:
         )
     excluded = exclude_minival_bins(train, val)
     print(f"excluded {excluded} minival bins from training (minival is a prefix of calib)")
+    train = transform_recordings(train, args.smooth, args.sqrt)
+    val = transform_recordings(val, args.smooth, args.sqrt)
+    held_out = transform_recordings(held_out, args.smooth, args.sqrt)
 
     mean, std = channel_stats(train)
     y_scale = label_scale(train)
@@ -255,7 +261,8 @@ def main() -> None:
     args.out.parent.mkdir(parents=True, exist_ok=True)
     torch.save(
         {"state_dict": best_state, "mean": mean, "std": std, "y_scale": y_scale,
-         "sessions": sessions, "args": vars(args), "minival_r2": best_r2},
+         "sessions": sessions, "args": vars(args), "minival_r2": best_r2,
+         "transform": {"smooth": args.smooth, "sqrt": args.sqrt}},
         args.out,
     )
     print(f"\nbest epoch {best_epoch}, minival R2 {best_r2:.3f}, saved to {args.out}\n")

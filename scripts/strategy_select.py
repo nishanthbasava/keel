@@ -32,6 +32,8 @@ import argparse
 from collections import defaultdict
 from pathlib import Path
 
+import torch
+
 from fewshot_ridge import calibration_r2, recenter, split_recording
 from gru_baseline import channel_stats, make_chunks
 from readin_gru import SessionDecoder, adapt_readin, load_readin
@@ -44,6 +46,7 @@ from ridge_baseline import (
     r2_by_session,
     session_index,
 )
+from sweep_gru import transform_recordings
 
 
 def main() -> None:
@@ -72,14 +75,23 @@ def main() -> None:
     minival = {alpha: mean_r2(r2_by_session(base.solve(alpha), val)) for alpha in ALPHAS}
     base.solve(max(minival, key=minival.get))
 
-    # Phase 4 read-in model, backbone frozen for adaptation.
+    # Phase 4 read-in model, backbone frozen for adaptation. GRU candidates see
+    # the checkpoint's input transform; the ridge candidate stays on raw counts.
     model, mean, std, y_scale = load_readin(args.checkpoint)
     model.freeze_backbone()
     device = "cpu"
+    tf = torch.load(args.checkpoint, map_location="cpu", weights_only=False).get(
+        "transform", {"smooth": 0, "sqrt": False}
+    )
+    print(f"checkpoint transform: {tf}")
+    held_out_tf = transform_recordings(held_out, tf["smooth"], tf["sqrt"])
 
     by_session = defaultdict(list)
     for rec in held_out:
         by_session[rec.session].append(rec)
+    by_session_tf = defaultdict(list)
+    for rec in held_out_tf:
+        by_session_tf[rec.session].append(rec)
 
     tail_scores = defaultdict(dict)  # candidate -> session -> tail R2
     eval_scores = defaultdict(dict)  # candidate -> session -> eval R2
@@ -90,6 +102,8 @@ def main() -> None:
             print(f"{session}: only one recording, skipping")
             continue
         head, tail = split_recording(calib, 1 - args.val_frac)
+        calib_tf, *evals_tf = by_session_tf[session]
+        head_tf, tail_tf = split_recording(calib_tf, 1 - args.val_frac)
 
         # ridge-recenter: bias from the head for the tail, from full calib for eval
         tail_scores["ridge-recenter"][session] = calibration_r2(recenter(base, [head]), tail)
@@ -100,28 +114,28 @@ def main() -> None:
         # zs-mean: nothing is fit, tail and eval use the same frozen decoder
         model.add_session(session, model.mean_readin().to(device))
         decoder = SessionDecoder(model, session, mean, std, y_scale, device)
-        tail_scores["zs-mean"][session] = mean_r2(r2_by_session(decoder, [tail]))
-        eval_scores["zs-mean"][session] = mean_r2(r2_by_session(decoder, evals))
+        tail_scores["zs-mean"][session] = mean_r2(r2_by_session(decoder, [tail_tf]))
+        eval_scores["zs-mean"][session] = mean_r2(r2_by_session(decoder, evals_tf))
 
         # restats: day stats from the head for the tail, from full calib for eval
-        head_mean, head_std = channel_stats([head])
+        head_mean, head_std = channel_stats([head_tf])
         head_decoder = SessionDecoder(model, session, head_mean, head_std, y_scale, device)
-        tail_scores["restats"][session] = mean_r2(r2_by_session(head_decoder, [tail]))
-        day_mean, day_std = channel_stats([calib])
+        tail_scores["restats"][session] = mean_r2(r2_by_session(head_decoder, [tail_tf]))
+        day_mean, day_std = channel_stats([calib_tf])
         day_decoder = SessionDecoder(model, session, day_mean, day_std, y_scale, device)
-        eval_scores["restats"][session] = mean_r2(r2_by_session(day_decoder, evals))
+        eval_scores["restats"][session] = mean_r2(r2_by_session(day_decoder, evals_tf))
 
         # read-in: train on the head, early stop on the tail (Phase 4 protocol)
-        head_chunks = make_chunks([head], mean, std, y_scale, args.chunk_len)
+        head_chunks = make_chunks([head_tf], mean, std, y_scale, args.chunk_len)
 
-        def tail_fn(decoder=decoder, tail=tail):
-            return mean_r2(r2_by_session(decoder, [tail]))
+        def tail_fn(decoder=decoder, tail_tf=tail_tf):
+            return mean_r2(r2_by_session(decoder, [tail_tf]))
 
         tail_scores["read-in"][session] = adapt_readin(
             model, session, head_chunks, tail_fn,
             args.adapt_lr, args.adapt_epochs, args.adapt_patience, device,
         )
-        eval_scores["read-in"][session] = mean_r2(r2_by_session(decoder, evals))
+        eval_scores["read-in"][session] = mean_r2(r2_by_session(decoder, evals_tf))
 
         winner = max(tail_scores, key=lambda c: tail_scores[c][session])
         selected[session] = eval_scores[winner][session]
