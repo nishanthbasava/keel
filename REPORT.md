@@ -14,6 +14,7 @@ FALCON metric.
 | Ridge / Wiener filter, 20 lags | 0.285 | 0.055 | — | 0.230 |
 | + few-shot recenter (~50 s/day calib) | 0.285 | — | 0.125 | 0.160 |
 | GRU, hidden 256 | 0.602 | 0.206 | — | 0.395 |
+| GRU + per-session read-ins | 0.632 | 0.159 | 0.263 | 0.368 |
 
 Numbers from the 2027-01-01 correction onward: minival bins are excluded from
 training (see that entry; it supersedes the raw numbers in Phases 1–2).
@@ -288,5 +289,72 @@ Drift gap (held-in minus held-out): **0.395**
 
 - GRU with per-session read-in layers, few-shot adapted on held-out calib
   (recenter's input-mean analogue, learned end to end).
+- Drift monitor prototype: track per-channel mean rates online, flag when to
+  recalibrate.
+
+---
+
+## 2027-01-01: Phase 4, GRU with per-session read-in layers
+
+Command: `python scripts/readin_gru.py` (commit `fe1035f`)
+
+**Setup**
+
+- Every session gets its own linear read-in (176 → 176, identity init, ~31k
+  parameters) in front of the shared GRU backbone from Phase 3; 522k
+  parameters total. Held-in training fits the six read-ins and the backbone
+  jointly (same recipe as Phase 3, batches routed per session), early-stopped
+  on minival at epoch 27.
+- Held-out days, Phase 2 protocol (first recording = calibration, second only
+  scored). Strategies:
+  - **zs-mean**: average of the six held-in read-ins, no adaptation.
+  - **restats**: mean read-in, but input z-scoring stats recomputed from the
+    day's ~50 s calibration recording.
+  - **read-in**: fresh read-in (init = mean read-in) trained on the first 80%
+    of the calibration recording with the backbone frozen, early-stopped on
+    the last 20%. The unadapted init is a selection candidate: if no epoch
+    beats it on the tail, the day keeps it (first run lacked this and S7
+    shipped an overfit read-in at -0.20; with the fallback it keeps 0.14).
+
+**Results** ($R^2$ on each day's second recording)
+
+| Session | zs-mean | restats | read-in |
+|---|---|---|---|
+| S6 | 0.116 | 0.451 | 0.116 |
+| S7 | 0.136 | 0.254 | 0.136 |
+| S8 | 0.124 | 0.183 | 0.124 |
+| S9 | -0.030 | 0.162 | 0.107 |
+| S10 | 0.127 | 0.402 | 0.383 |
+| S11 | 0.393 | -0.482 | 0.523 |
+| S12 | 0.247 | 0.418 | 0.456 |
+| **Mean** | **0.159** | **0.198** | **0.263** |
+
+Held-in minival: **0.632**. Remaining gap (read-in): **0.368**.
+
+**Reading**
+
+- Read-in adaptation gives the best held-out mean so far: 0.263, vs 0.206 for
+  the plain GRU zero-shot and 0.125 for ridge recenter. For context, the
+  FALCON paper's few-shot unsupervised baselines sit at 0.12–0.13 on H1's
+  hidden eval and its fully supervised NDT2 at 0.52.
+- Per-session read-ins also help held-in (0.632 vs 0.602), and the gap
+  shrinks on both ends.
+- The story is per-day variance, not a uniform win. On S6–S8 adaptation never
+  beat its own init on the calibration tail (the fallback kept zero-shot
+  behaviour); on S10–S12 it won big (up to 0.52). restats is the same bet
+  with worse odds: best on S6 (0.451) but catastrophic on S11 (-0.482) with
+  nothing to catch it, because it has no tail-selection step.
+- zs-mean (0.159) is below the plain GRU's zero-shot (0.206): specialising
+  the backbone around per-session read-ins trades away some session-agnostic
+  transfer. The adaptation more than buys it back.
+- ~50 s of calibration is enough to select a model but barely enough to fit
+  31k parameters; every strategy that validated on the tail survived, and
+  the one that didn't (restats) produced the worst number of the phase.
+
+**Next**
+
+- Per-day strategy selection on the calibration tail (zs-mean vs restats vs
+  read-in vs ridge-recenter) — the tail already predicts the winner well,
+  and S6's restats 0.451 is being left on the table.
 - Drift monitor prototype: track per-channel mean rates online, flag when to
   recalibrate.
