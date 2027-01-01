@@ -28,3 +28,22 @@ python scripts/strategy_select.py  # phase 7: pick each day's adaptation on its 
 python scripts/sweep_gru.py        # phase 8: input smoothing / capacity sweep
 python scripts/augment_gru.py      # phase 10: drift augmentation (gain/offset/dropout jitter)
 ```
+
+Experiment scripts accept `--results-out results.json` (machine-readable copy
+of the run's numbers) and `--wandb` (log the same dict to Weights & Biases).
+Aggregate a directory of results with
+`python scripts/collect_results.py results/*.json`.
+
+## Sweeps on Kubernetes
+
+The experiment scripts run unchanged in a container; `k8s/` has manifests for
+multi-seed sweeps (one indexed-Job pod per seed, JSON results on a shared
+volume). The real-time decode loop is not a cluster workload — it runs
+co-located with the signal source; the cluster trains, sweeps, and validates.
+
+```bash
+docker build -t keel .
+kubectl apply -f k8s/storage.yaml -f k8s/download-job.yaml   # data volume, once
+kubectl apply -f k8s/sweep-job.yaml                          # 5-seed sweep
+python scripts/collect_results.py <results-volume>/*.json    # mean +/- std
+```

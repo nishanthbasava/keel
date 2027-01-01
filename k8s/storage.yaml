@@ -1,0 +1,26 @@
+# Shared volumes: the FALCON H1 dataset (written once by download-job) and
+# the results directory sweep pods write JSON into.
+#
+# ReadWriteOnce only allows pods on ONE node to mount. Fine for
+# minikube/kind/single-node; on a multi-node cluster switch both to a
+# ReadWriteMany-capable storage class (or add storageClassName for NFS/EFS),
+# or the parallel sweep pods will stay Pending.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: keel-data
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: keel-results
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi

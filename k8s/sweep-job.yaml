@@ -1,0 +1,43 @@
+# Multi-seed sweep as an indexed Job: one pod per seed, each writing JSON to
+# the shared results volume. Edit SCRIPT/FLAGS (or template this file) to
+# sweep a different entry point; completions = number of seeds.
+#   kubectl apply -f k8s/sweep-job.yaml
+#   # afterwards: python scripts/collect_results.py <mounted results dir>/*.json
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: keel-sweep
+spec:
+  completions: 5
+  parallelism: 5
+  completionMode: Indexed
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: sweep
+          image: keel:latest
+          command:
+            - sh
+            - -c
+            - >
+              python scripts/${SCRIPT}.py ${FLAGS}
+              --seed ${JOB_COMPLETION_INDEX}
+              --out /results/${SCRIPT}_seed${JOB_COMPLETION_INDEX}.pt
+              --results-out /results/${SCRIPT}_seed${JOB_COMPLETION_INDEX}.json
+          workingDir: /app
+          env:
+            - { name: SCRIPT, value: "gru_baseline" }
+            - { name: FLAGS, value: "" }
+          resources:
+            requests: { cpu: "4", memory: 4Gi }
+            limits: { memory: 6Gi }
+          volumeMounts:
+            - { name: data, mountPath: /app/data, readOnly: true }
+            - { name: results, mountPath: /results }
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: keel-data }
+        - name: results
+          persistentVolumeClaim: { claimName: keel-results }

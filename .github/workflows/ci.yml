@@ -30,3 +30,11 @@ jobs:
       # Tests use small synthetic arrays, so no dataset download is needed.
       - name: Test
         run: pytest -q
+
+  # Keeps the sweep image honest: the k8s Jobs in k8s/ run this exact build.
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build experiment image
+        run: docker build -t keel .
