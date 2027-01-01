@@ -1,0 +1,5 @@
+# Serving-only dependencies, kept out of the research/CI install.
+# The service itself also needs requirements.txt (torch, falcon-challenge).
+fastapi
+uvicorn
+httpx  # fastapi TestClient transport, for the service tests
