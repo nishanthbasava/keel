@@ -27,6 +27,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from results import add_results_args, emit_results
 from ridge_baseline import exclude_minival_bins, load_split, mean_r2, r2_by_session
 from sweep_gru import DEFAULTS, fit_gru
 
@@ -70,7 +71,14 @@ def main() -> None:
     parser.add_argument("--patience", type=int, default=8)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--out", type=Path, default=Path("runs/gru_augment.pt"))
+    parser.add_argument("--only", default=None,
+                        help="train just this config from the grid (e.g. jitter-heavy)")
+    add_results_args(parser)
     args = parser.parse_args()
+
+    configs = CONFIGS if args.only is None else tuple(c for c in CONFIGS if c["name"] == args.only)
+    if not configs:
+        raise SystemExit(f"no config named {args.only!r}; choices: {[c['name'] for c in CONFIGS]}")
 
     train = load_split(args.data_dir, "held-in-calib")
     val = load_split(args.data_dir, "held-in-minival")
@@ -80,7 +88,7 @@ def main() -> None:
     exclude_minival_bins(train, val)
 
     results = []
-    for partial in CONFIGS:
+    for partial in configs:
         aug = {**AUG_DEFAULTS, **{k: v for k, v in partial.items() if k in AUG_DEFAULTS}}
         cfg = {**DEFAULTS, "name": partial["name"]}
 
@@ -119,6 +127,13 @@ def main() -> None:
             print(f"  {session:<4} {score:6.3f}")
         print()
     print(f"drift gap: {minival - zero_shot:.3f}")
+
+    emit_results(args, "augment_gru", {
+        "configs": {n: {"minival": mv, "zero_shot": zs} for n, _, _, mv, zs in results},
+        "selected": name,
+        "selected_minival": minival,
+        "selected_zero_shot": zero_shot,
+    })
 
 
 if __name__ == "__main__":

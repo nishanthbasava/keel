@@ -39,6 +39,7 @@ from gru_baseline import (
     make_chunks,
     train_epoch,
 )
+from results import add_results_args, emit_results
 from ridge_baseline import (
     Recording,
     exclude_minival_bins,
@@ -121,6 +122,7 @@ def main() -> None:
     parser.add_argument("--patience", type=int, default=8)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--out", type=Path, default=Path("runs/gru_sweep.pt"))
+    add_results_args(parser)
     args = parser.parse_args()
 
     raw_train = load_split(args.data_dir, "held-in-calib")
@@ -169,6 +171,13 @@ def main() -> None:
             print(f"  {session:<4} {score:6.3f}")
         print()
     print(f"drift gap: {best_minival - best_zs:.3f}")
+
+    emit_results(args, "sweep_gru", {
+        "configs": {cfg["name"]: {"minival": mv, "zero_shot": zs} for cfg, _, mv, zs in results},
+        "selected": best_cfg["name"],
+        "selected_minival": best_minival,
+        "selected_zero_shot": best_zs,
+    })
 
 
 if __name__ == "__main__":

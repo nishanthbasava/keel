@@ -37,6 +37,7 @@ import torch
 from fewshot_ridge import calibration_r2, recenter, split_recording
 from gru_baseline import channel_stats, make_chunks
 from readin_gru import SessionDecoder, adapt_readin, load_readin
+from results import add_results_args, emit_results
 from ridge_baseline import (
     ALPHAS,
     WienerFilter,
@@ -59,6 +60,7 @@ def main() -> None:
     parser.add_argument("--adapt-lr", type=float, default=1e-3)
     parser.add_argument("--adapt-epochs", type=int, default=100)
     parser.add_argument("--adapt-patience", type=int, default=10)
+    add_results_args(parser)
     args = parser.parse_args()
 
     if not args.checkpoint.exists():
@@ -153,6 +155,13 @@ def main() -> None:
         print(f"{session:<9}{row}{selected[session]:10.3f}{oracle[session]:8.3f}")
     means = "".join(f"{mean_r2(eval_scores[c]):15.3f}" for c in candidates)
     print(f"{'mean':<9}{means}{mean_r2(selected):10.3f}{mean_r2(oracle):8.3f}")
+
+    emit_results(args, "strategy_select", {
+        "tail": {c: dict(tail_scores[c]) for c in candidates},
+        "eval": {c: dict(eval_scores[c], mean=mean_r2(eval_scores[c])) for c in candidates},
+        "selected": dict(selected, mean=mean_r2(selected)),
+        "oracle": dict(oracle, mean=mean_r2(oracle)),
+    })
 
 
 if __name__ == "__main__":

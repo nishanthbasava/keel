@@ -25,6 +25,7 @@ import torch
 from torch import nn
 from torch.nn.utils.rnn import pad_sequence
 
+from results import add_results_args, emit_results
 from ridge_baseline import (
     Recording,
     exclude_minival_bins,
@@ -155,6 +156,7 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--device", default="cpu", help="cpu is deterministic; mps/cuda are faster")
     parser.add_argument("--out", type=Path, default=Path("runs/gru_baseline.pt"))
+    add_results_args(parser)
     args = parser.parse_args()
 
     torch.manual_seed(args.seed)
@@ -227,6 +229,15 @@ def main() -> None:
 
     gap = mean_r2(results["held-in minival"]) - mean_r2(results["held-out zero-shot"])
     print(f"drift gap (held-in minus held-out): {gap:.3f}")
+
+    emit_results(args, "gru_baseline", {
+        "minival": results["held-in minival"],
+        "minival_mean": mean_r2(results["held-in minival"]),
+        "zero_shot": results["held-out zero-shot"],
+        "zero_shot_mean": mean_r2(results["held-out zero-shot"]),
+        "gap": gap,
+        "best_epoch": best_epoch,
+    })
 
 
 if __name__ == "__main__":

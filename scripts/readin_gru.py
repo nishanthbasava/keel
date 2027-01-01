@@ -43,6 +43,7 @@ from gru_baseline import (
     make_chunks,
     masked_mse,
 )
+from results import add_results_args, emit_results
 from ridge_baseline import (
     exclude_minival_bins,
     load_split,
@@ -203,6 +204,7 @@ def main() -> None:
     parser.add_argument("--aug-offset", type=float, default=0.0, help="drift augment offset sigma (SDs)")
     parser.add_argument("--aug-drop", type=float, default=0.0, help="drift augment channel drop prob")
     parser.add_argument("--out", type=Path, default=Path("runs/readin_gru.pt"))
+    add_results_args(parser)
     args = parser.parse_args()
 
     torch.manual_seed(args.seed)
@@ -328,6 +330,14 @@ def main() -> None:
     best = max(strategies, key=lambda s: mean_r2(scores[s]))
     gap = mean_r2(held_in_scores) - mean_r2(scores[best])
     print(f"\nremaining gap to held-in minival (best strategy = {best}): {gap:.3f}")
+
+    emit_results(args, "readin_gru", {
+        "minival": held_in_scores,
+        "minival_mean": mean_r2(held_in_scores),
+        "strategies": {s: dict(scores[s], mean=mean_r2(scores[s])) for s in strategies},
+        "best_strategy": best,
+        "gap": gap,
+    })
 
 
 if __name__ == "__main__":
