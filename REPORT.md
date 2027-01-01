@@ -9,9 +9,10 @@ FALCON metric.
 
 ## Summary
 
-| Model | Held-in minival $R^2$ | Held-out zero-shot $R^2$ | Gap |
-|---|---|---|---|
-| Ridge / Wiener filter, 20 lags | 0.324 | -0.016 | 0.340 |
+| Model | Held-in minival $R^2$ | Held-out zero-shot $R^2$ | Held-out few-shot $R^2$ | Gap |
+|---|---|---|---|---|
+| Ridge / Wiener filter, 20 lags | 0.324 | -0.016 | — | 0.340 |
+| + few-shot blend (~50 s/day calib) | 0.324 | — | 0.120 | 0.204 |
 
 ---
 
@@ -115,3 +116,64 @@ Drift gap (held-in minus held-out): **0.340**
 - Few-shot ridge: refit or adapt on `held-out-calib` to see how much 1.6 min of
   calibration per day recovers.
 - GRU baseline, then GRU with per-session read-in layers.
+
+---
+
+## 2027-01-01: Phase 2, few-shot ridge on held-out days
+
+Command: `python scripts/fewshot_ridge.py` (commit `e922654`)
+
+**Setup**
+
+- Protocol: each held-out session has two recordings. The first (~50 s) is the
+  day's calibration data; the second is only ever scored, as a local stand-in
+  for the hidden eval data. Zero-shot numbers here differ slightly from Phase 1
+  because Phase 1 scored both recordings.
+- Per-session hyperparameters are picked on the last 20% of the calibration
+  recording, then the model is refit on the whole recording with the winners.
+- Strategies, all reusing the Phase 1 base model (`alpha` 1e2) or its
+  sufficient statistics:
+  - **zero-shot**: frozen base model (reference).
+  - **recenter**: frozen weights, only the 7 bias terms refit from the day's
+    calibration means.
+  - **scratch**: ridge fit on the day's calibration recording alone
+    (~2,500 bins for 3,520 features).
+  - **blend**: held-in sufficient statistics plus the day's statistics
+    upweighted by `w` (grid 1–200), solved together.
+
+**Results** ($R^2$ on each day's second recording)
+
+| Session | Zero-shot | Recenter | Scratch | Blend |
+|---|---|---|---|---|
+| S6 | 0.162 | 0.236 | 0.016 | 0.223 |
+| S7 | -0.022 | 0.046 | 0.003 | 0.054 |
+| S8 | -0.012 | 0.029 | -0.102 | 0.023 |
+| S9 | -0.172 | 0.004 | 0.033 | 0.067 |
+| S10 | -0.027 | 0.148 | 0.101 | 0.187 |
+| S11 | 0.044 | 0.132 | 0.078 | 0.157 |
+| S12 | 0.008 | 0.104 | 0.004 | 0.131 |
+| **Mean** | **-0.003** | **0.100** | **0.019** | **0.120** |
+
+Remaining gap to held-in minival: **0.204** (blend), from 0.340 zero-shot.
+
+**Reading**
+
+- ~50 s of same-day data recovers about 40% of the drift gap with a linear
+  model (0.324 held-in vs 0.120 blend), and is better than zero-shot on every
+  session.
+- The headline: **recenter alone gets 0.100 of blend's 0.120.** Refitting 7
+  bias terms captures most of what the calibration data offers a linear
+  decoder, so a large share of the drift acts like a mean shift in the
+  features (consistent with the Phase 0 firing-rate drift). A drift monitor
+  tracking feature means should therefore be cheap and effective.
+- Scratch (0.019) confirms ~2,500 bins cannot support 3,520 features on its
+  own; the held-in prior is doing real work in the blend.
+- Blend beats recenter only modestly (+0.020), so beyond the mean shift the
+  held-in weights transfer reasonably; gains from here likely need a better
+  model class, not more linear adaptation.
+
+**Next**
+
+- GRU baseline, then GRU with per-session read-in layers.
+- Drift monitor prototype: track per-channel mean rates online, flag when to
+  recalibrate; recenter is the cheap always-on adaptation to pair with it.
