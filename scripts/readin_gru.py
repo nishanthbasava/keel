@@ -121,7 +121,7 @@ def load_readin(path: Path, device: str = "cpu"):
     return model, ckpt["mean"], ckpt["std"], ckpt["y_scale"]
 
 
-def train_multisession_epoch(model, chunks_by_session, optimizer, batch_size, rng, device):
+def train_multisession_epoch(model, chunks_by_session, optimizer, batch_size, rng, device, augment=None):
     """One epoch over every session's chunks; each batch stays within a session
     so it can route through that session's read-in."""
     batches = []
@@ -132,16 +132,18 @@ def train_multisession_epoch(model, chunks_by_session, optimizer, batch_size, rn
     losses = []
     for session, batch in (batches[k] for k in rng.permutation(len(batches))):
         routed = _RoutedModule(model, session)
-        loss = _step(routed, batch, optimizer, device)
+        loss = _step(routed, batch, optimizer, device, augment, rng)
         losses.append(loss)
     return float(np.mean(losses))
 
 
-def _step(module, batch, optimizer, device) -> float:
+def _step(module, batch, optimizer, device, augment=None, rng=None) -> float:
     from torch.nn.utils.rnn import pad_sequence
 
     module.train()
     x = pad_sequence([c[0] for c in batch], batch_first=True).to(device)
+    if augment is not None:
+        x = augment(x, rng)
     y = pad_sequence([c[1] for c in batch], batch_first=True).to(device)
     mask = pad_sequence([c[2] for c in batch], batch_first=True).to(device)
     pred, _ = module(x)
@@ -197,6 +199,9 @@ def main() -> None:
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--smooth", type=int, default=0, help="causal EMA halflife in bins (0 = raw)")
     parser.add_argument("--sqrt", action="store_true", help="sqrt(counts) before smoothing")
+    parser.add_argument("--aug-gain", type=float, default=0.0, help="drift augment gain sigma")
+    parser.add_argument("--aug-offset", type=float, default=0.0, help="drift augment offset sigma (SDs)")
+    parser.add_argument("--aug-drop", type=float, default=0.0, help="drift augment channel drop prob")
     parser.add_argument("--out", type=Path, default=Path("runs/readin_gru.pt"))
     args = parser.parse_args()
 
@@ -237,12 +242,18 @@ def main() -> None:
         return scores
 
     # Held-in training: six read-ins and the backbone, jointly.
+    augment = None
+    if args.aug_gain or args.aug_offset or args.aug_drop:
+        from augment_gru import DriftAugment
+
+        augment = DriftAugment(args.aug_gain, args.aug_offset, args.aug_drop, mean, std)
+        print(f"drift augmentation: gain {args.aug_gain}, offset {args.aug_offset}, drop {args.aug_drop}")
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
     best_r2, best_state, best_epoch = -np.inf, None, -1
     for epoch in range(args.epochs):
         start = time.time()
         loss = train_multisession_epoch(
-            model, chunks_by_session, optimizer, args.batch_size, rng, args.device
+            model, chunks_by_session, optimizer, args.batch_size, rng, args.device, augment
         )
         val_r2 = mean_r2(minival_r2())
         marker = ""

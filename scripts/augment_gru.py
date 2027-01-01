@@ -35,6 +35,8 @@ CONFIGS = (
     {"name": "jitter-light", "gain": 0.1, "offset": 0.15, "drop": 0.02},
     {"name": "jitter-med", "gain": 0.2, "offset": 0.3, "drop": 0.05},
     {"name": "jitter-heavy", "gain": 0.3, "offset": 0.5, "drop": 0.10},
+    {"name": "jitter-xheavy", "gain": 0.4, "offset": 0.7, "drop": 0.15},
+    {"name": "jitter-xxheavy", "gain": 0.5, "offset": 1.0, "drop": 0.20},
 )
 AUG_DEFAULTS = {"gain": 0.0, "offset": 0.0, "drop": 0.0}
 

@@ -115,6 +115,26 @@ def copy_of_params(module):
     return [p.detach().clone() for p in module.parameters()]
 
 
+def test_train_multisession_epoch_applies_the_augment_hook(rng):
+    from readin_gru import train_multisession_epoch
+
+    train = [make_recording(rng, "S0_set_1", n_bins=400)]
+    mean, std = channel_stats(train)
+    chunks = {"S0": make_chunks(train, mean, std, 1.0, chunk_len=100)}
+    model = make_model(sessions=("S0",))
+    optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
+
+    calls = []
+
+    def augment(x, rng):
+        calls.append(x.shape)
+        return x
+
+    train_multisession_epoch(model, chunks, optimizer, 2, np.random.default_rng(0), "cpu", augment)
+    assert len(calls) == 2  # 4 chunks in batches of 2
+    assert all(shape[-1] == N_CHANNELS for shape in calls)
+
+
 def test_adapt_readin_recovers_a_channel_permutation(rng):
     """Train a backbone on S0, then adapt only a read-in to a day whose
     channels are permuted. The linear read-in can undo the permutation."""
