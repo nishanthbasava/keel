@@ -426,3 +426,46 @@ Drift score vs GRU $R^2$ across 13 sessions: **Pearson -0.82, Spearman -0.73**.
   read-in vs ridge-recenter).
 - Real-time inference path: stream bins through monitor + GRU decoder
   end-to-end, measure per-bin latency against the 20 ms budget.
+
+---
+
+## 2027-01-01: Phase 6, real-time inference path
+
+Command: `python scripts/realtime.py` (commit `ca6eb9d`)
+
+**Setup**
+
+- `RealtimeDecoder` wraps the frozen Phase 3 GRU and the Phase 5 drift
+  monitor behind one `step(bin)` call: one 20 ms spike bin in, one velocity
+  command and drift score out. GRU hidden state and monitor EMA carry across
+  steps; `reset()` starts a new recording.
+- Fidelity check: streamed predictions vs the batched pass, on all 14
+  held-out recordings.
+- Latency: per-step wall time over one full recording, 1 torch thread
+  (mimicking a core pinned to the control loop), after warmup.
+
+**Results**
+
+- Fidelity: max |streamed − batched| = 3.5e-08 across all 14 recordings;
+  streamed per-session R2 matches Phase 3 exactly (mean 0.206).
+- Latency over 2,376 bins: mean 0.072 ms, p50 0.069 ms, p99 0.130 ms,
+  max 0.233 ms. **p99 uses 0.6% of the 20 ms budget.**
+
+**Reading**
+
+- The streaming path is exact, not approximate: carrying the GRU hidden
+  state bin-by-bin reproduces the offline scores to float32 noise, so every
+  offline number in this report is also the online number.
+- Two orders of magnitude of latency headroom on a single CPU thread. There
+  is room for a much larger model, an ensemble, or per-bin adaptation before
+  the budget matters.
+- With this, the README's scope exists end to end: cross-session decoding
+  (Phases 1–4), a drift monitor (Phase 5), and a real-time path (Phase 6).
+  What remains is quality, not plumbing.
+
+**Next**
+
+- Per-day strategy selection on the calibration tail (zs-mean vs restats vs
+  read-in vs ridge-recenter).
+- Close more of the 0.368 gap: bigger/regularised GRU, smoothed inputs, or
+  unsupervised per-day alignment (NoMAD/CycleGAN-style) on top of read-ins.
