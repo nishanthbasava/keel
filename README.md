@@ -27,6 +27,7 @@ python scripts/realtime.py         # phase 6: streaming decoder + monitor, laten
 python scripts/strategy_select.py  # phase 7: pick each day's adaptation on its calib tail
 python scripts/sweep_gru.py        # phase 8: input smoothing / capacity sweep
 python scripts/augment_gru.py      # phase 10: drift augmentation (gain/offset/dropout jitter)
+python scripts/adaptive_restats.py # phase 12: within-day stats adaptation (ema / monitor-triggered)
 ```
 
 Experiment scripts accept `--results-out results.json` (machine-readable copy
