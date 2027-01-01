@@ -15,6 +15,7 @@ FALCON metric.
 | + few-shot recenter (~50 s/day calib) | 0.285 | — | 0.125 | 0.160 |
 | GRU, hidden 256 | 0.602 | 0.206 | — | 0.395 |
 | GRU + per-session read-ins | 0.632 | 0.159 | 0.263 | 0.368 |
+| + per-day strategy selection | 0.632 | — | 0.316 | 0.316 |
 
 Numbers from the 2027-01-01 correction onward: minival bins are excluded from
 training (see that entry; it supersedes the raw numbers in Phases 1–2).
@@ -469,3 +470,59 @@ Command: `python scripts/realtime.py` (commit `ca6eb9d`)
   read-in vs ridge-recenter).
 - Close more of the 0.368 gap: bigger/regularised GRU, smoothed inputs, or
   unsupervised per-day alignment (NoMAD/CycleGAN-style) on top of read-ins.
+
+---
+
+## 2027-01-01: Phase 7, per-day strategy selection
+
+Command: `python scripts/strategy_select.py` (commit `e66db84`)
+
+**Setup**
+
+- Four candidates per held-out day, all fit on the calibration head only and
+  scored on the ~10 s calibration tail; the tail winner is deployed and
+  scored on the day's second recording. Candidates: **ridge-recenter**
+  (Phase 2), **zs-mean**, **restats**, **read-in** (Phase 4, backbone loaded
+  from `runs/readin_gru.pt`).
+- An oracle column (best eval score per day, unknowable in deployment)
+  bounds what selection could give.
+- Caveat: read-in's tail score is a max over training epochs, the others are
+  single-shot, so selection leans slightly toward read-in on noisy tails.
+  Read-in's eval scores differ a little from Phase 4 (S11 0.417 vs 0.523)
+  because the mean-read-in init drifts with the order of prior adaptations;
+  early stopping then makes discrete choices from slightly different starts.
+
+**Results** ($R^2$ on each day's second recording; winner per the tail)
+
+| Session | ridge-recenter | zs-mean | restats | read-in | Selected | Oracle |
+|---|---|---|---|---|---|---|
+| S6 | 0.239 | 0.116 | 0.451 | 0.116 | **0.451** | 0.451 |
+| S7 | 0.070 | 0.136 | 0.254 | 0.136 | 0.136 | 0.254 |
+| S8 | 0.063 | 0.124 | 0.183 | 0.124 | **0.183** | 0.183 |
+| S9 | 0.033 | -0.030 | 0.162 | 0.104 | **0.162** | 0.162 |
+| S10 | 0.171 | 0.127 | 0.402 | 0.386 | **0.402** | 0.402 |
+| S11 | 0.165 | 0.393 | -0.482 | 0.417 | **0.417** | 0.417 |
+| S12 | 0.133 | 0.252 | 0.420 | 0.463 | **0.463** | 0.463 |
+| **Mean** | 0.125 | 0.160 | 0.199 | 0.249 | **0.316** | 0.333 |
+
+**Reading**
+
+- Selection reaches 0.316 of the oracle's 0.333 — it picks the true best
+  strategy on 6 of 7 days. The one miss is S7, where the tail ranks zs-mean
+  and read-in tied at the top and the oracle (restats, 0.254) second.
+- The best held-out mean so far, up from 0.263, halving the remaining gap's
+  growth: held-in 0.632 vs few-shot 0.316.
+- The failure-dodging matters as much as the wins: restats implodes on S11
+  (-0.482) and the tail sees it coming (0.226 vs read-in's 0.437). No
+  catastrophic candidate gets deployed on any day.
+- restats wins 4 of 7 days, read-in 2, zs-mean 1, ridge-recenter 0. No
+  single strategy dominates, which is exactly why selection pays: the ~10 s
+  tail is already enough signal to route between them.
+
+**Next**
+
+- Close more of the gap (held-in 0.632 vs selected 0.316): bigger or
+  better-regularised GRU, smoothed inputs, or unsupervised per-day alignment
+  (NoMAD/CycleGAN-style) on top of read-ins.
+- Deployment glue: fold strategy selection into the Phase 6 real-time path
+  (run all candidates on the calibration block, ship the tail winner).
