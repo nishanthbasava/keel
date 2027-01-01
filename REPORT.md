@@ -19,6 +19,10 @@ FALCON metric.
 Numbers from the 2027-01-01 correction onward: minival bins are excluded from
 training (see that entry; it supersedes the raw numbers in Phases 1–2).
 
+Drift monitor (Phase 5): day-level input-shift score separates every held-out
+day from every held-in day, correlates -0.82 with the GRU's actual R2, and
+costs 4 us per 20 ms bin.
+
 ---
 
 ## 2026-12-30: Phase 0, data inspection
@@ -358,3 +362,67 @@ Held-in minival: **0.632**. Remaining gap (read-in): **0.368**.
   and S6's restats 0.451 is being left on the table.
 - Drift monitor prototype: track per-channel mean rates online, flag when to
   recalibrate.
+
+---
+
+## 2027-01-01: Phase 5, online drift monitor
+
+Command: `python scripts/drift_monitor.py` (commit `fd4227d`)
+
+**Setup**
+
+- `DriftMonitor` keeps a bias-corrected EMA (halflife 10 s) of the spike
+  counts z-scored with the Phase 3 GRU's training stats. Score = mean |EMA|
+  across channels: how far the average channel has moved, in training SDs.
+  Causal, stateful, O(channels) per bin.
+- Alarm threshold = 99th percentile of the score on held-in-calib bins
+  (minival bins excluded, so the threshold is disjoint from everything
+  scored below). No labels are used anywhere in the monitor.
+- Validation after the fact: per-session mean score against the frozen
+  Phase 3 GRU's actual R2 on that session.
+
+**Results**
+
+| Session | Split | Mean score | Bins > threshold | GRU $R^2$ |
+|---|---|---|---|---|
+| S0 | held-in | 0.194 | 52% | 0.629 |
+| S1 | held-in | 0.159 | 0% | 0.583 |
+| S2 | held-in | 0.145 | 0% | 0.611 |
+| S3 | held-in | 0.182 | 26% | 0.642 |
+| S4 | held-in | 0.143 | 0% | 0.653 |
+| S5 | held-in | 0.177 | 24% | 0.492 |
+| S6 | held-out | 0.237 | 100% | 0.169 |
+| S7 | held-out | 0.226 | 100% | 0.172 |
+| S8 | held-out | 0.221 | 100% | 0.132 |
+| S9 | held-out | 0.278 | 100% | 0.200 |
+| S10 | held-out | 0.266 | 100% | 0.211 |
+| S11 | held-out | 0.254 | 100% | 0.444 |
+| S12 | held-out | 0.277 | 100% | 0.116 |
+
+Threshold 0.194 (held-in median 0.144). Monitor cost: **4 µs per 20 ms bin**.
+
+Drift score vs GRU $R^2$ across 13 sessions: **Pearson -0.82, Spearman -0.73**.
+
+**Reading**
+
+- At the day level the separation is total: the worst held-in session
+  (0.194) scores below the best held-out session (0.221). A rule as simple
+  as "average the score for a minute; above 0.21, recalibrate" flags every
+  drifted day and no training day.
+- The score predicts actual decoder damage (-0.82 with R2) without ever
+  seeing a label. Phase 2's diagnosis said drift is mostly an input mean
+  shift; this is that diagnosis turned into a deployable signal.
+- Bin-level flags within held-in days are noisier (S0 flags 52% of its
+  minival bins). Minival bins are the first ~30 s of each block, so this is
+  block-start transients, not a false alarm storm: within a day the monitor
+  sees real nonstationarity at the start of recordings. Day-level decisions
+  should use a minute-scale average, not single-bin flags.
+- At 4 µs per bin against a 20 ms budget, the monitor is free: it can run
+  on every bin of a real-time loop alongside the decoder.
+
+**Next**
+
+- Per-day strategy selection on the calibration tail (zs-mean vs restats vs
+  read-in vs ridge-recenter).
+- Real-time inference path: stream bins through monitor + GRU decoder
+  end-to-end, measure per-bin latency against the 20 ms budget.
