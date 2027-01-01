@@ -78,6 +78,17 @@ class TorchDecoder:
         return out.squeeze(0).cpu().numpy() * self.y_scale
 
 
+def load_decoder(path: Path, device: str = "cpu") -> TorchDecoder:
+    """Rebuild a TorchDecoder from a checkpoint saved by main()."""
+    ckpt = torch.load(path, map_location=device, weights_only=False)
+    saved = ckpt["args"]
+    n_channels = len(ckpt["mean"])
+    n_out = ckpt["state_dict"]["readout.bias"].shape[0]
+    model = GRUDecoder(n_channels, n_out, saved["hidden"], saved["dropout"]).to(device)
+    model.load_state_dict(ckpt["state_dict"])
+    return TorchDecoder(model, ckpt["mean"], ckpt["std"], ckpt["y_scale"], device)
+
+
 def window_starts(n_bins: int, chunk_len: int) -> list[int]:
     """Starts of chunk_len windows covering every bin (the last may overlap)."""
     if n_bins <= chunk_len:
