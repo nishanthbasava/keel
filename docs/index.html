@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>keel — cross-session neural decoding</title>
+<style>
+  :root {
+    --bg: #FAFAF7; --panel: #FFFFFF; --ink: #1F2923; --muted: #5F6B64;
+    --faint: #E4E6E0; --grid: #ECEEE8; --keel: #0E9384; --ref: #7558D6;
+    --alarm: #B4532A; --chip: #F0F2EC;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #141917; --panel: #1B211E; --ink: #E7ECE8; --muted: #93A099;
+      --faint: #2A322E; --grid: #222A26; --keel: #0E9384; --ref: #8B5CF6;
+      --alarm: #D97B50; --chip: #232B27;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-variant-numeric: tabular-nums; }
+  main { max-width: 1060px; margin: 0 auto; padding: 40px 24px 72px; display: flex; flex-direction: column; gap: 44px; }
+  header { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+  h1 {
+    margin: 0; font-family: Futura, "Avenir Next", "Trebuchet MS", sans-serif;
+    font-weight: 600; font-size: 34px; letter-spacing: 0.02em;
+  }
+  h1 .tld { color: var(--keel); }
+  .sub { color: var(--muted); font-size: 15px; max-width: 58ch; }
+  h2 {
+    margin: 0 0 4px; font-family: Futura, "Avenir Next", "Trebuchet MS", sans-serif;
+    font-weight: 600; font-size: 19px; letter-spacing: 0.01em; text-wrap: balance;
+  }
+  .eyebrow {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11px;
+    letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px;
+  }
+  section > p.lede { color: var(--muted); font-size: 14.5px; max-width: 72ch; margin: 2px 0 14px; }
+  .panel { background: var(--panel); border: 1px solid var(--faint); border-radius: 10px; padding: 18px 18px 14px; }
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .chip {
+    background: var(--chip); border-radius: 999px; padding: 3px 11px;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; color: var(--muted);
+  }
+  .chip b { color: var(--ink); }
+  .seg { display: inline-flex; border: 1px solid var(--faint); border-radius: 8px; overflow: hidden; }
+  .seg button {
+    border: 0; background: transparent; color: var(--muted); padding: 6px 14px;
+    font: 600 13px system-ui, sans-serif; cursor: pointer;
+  }
+  .seg button[aria-pressed="true"] { background: var(--keel); color: #FFFFFF; }
+  .seg button:focus-visible, .play:focus-visible { outline: 2px solid var(--keel); outline-offset: -2px; }
+  .play {
+    border: 1px solid var(--faint); background: var(--keel); color: #FFF; border-radius: 8px;
+    padding: 6px 18px; font: 700 14px system-ui, sans-serif; cursor: pointer; min-width: 86px;
+  }
+  input[type="range"] { flex: 1; accent-color: var(--keel); min-width: 120px; }
+  .arms { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 12px; }
+  @media (max-width: 760px) { .arms { grid-template-columns: 1fr; } }
+  .armbox { position: relative; }
+  .armbox canvas { width: 100%; height: auto; display: block; border: 1px solid var(--faint); border-radius: 8px; }
+  .armlabel {
+    position: absolute; top: 10px; left: 12px; font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase;
+  }
+  .lamp { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--muted); }
+  .lamp i {
+    width: 10px; height: 10px; border-radius: 50%; background: var(--faint); display: inline-block;
+  }
+  .lamp.on i { background: var(--alarm); box-shadow: 0 0 8px var(--alarm); }
+  .legend { display: flex; gap: 18px; font-size: 13px; color: var(--muted); flex-wrap: wrap; }
+  .legend .key { display: inline-flex; align-items: center; gap: 7px; }
+  .swatch { width: 16px; height: 3px; border-radius: 2px; display: inline-block; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; }
+  .tile { background: var(--panel); border: 1px solid var(--faint); border-radius: 10px; padding: 16px 18px; }
+  .tile .big {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace; font-variant-numeric: tabular-nums;
+    font-size: 30px; font-weight: 600;
+  }
+  .tile .big small { font-size: 16px; font-weight: 500; color: var(--muted); }
+  .tile .lbl { font-size: 13px; color: var(--muted); margin-top: 3px; }
+  .chartwrap { position: relative; overflow-x: auto; }
+  svg { display: block; width: 100%; height: auto; }
+  svg text { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11px; fill: var(--muted); }
+  svg text.dl { font-size: 12px; font-weight: 600; }
+  .tip {
+    position: absolute; pointer-events: none; background: var(--panel); color: var(--ink);
+    border: 1px solid var(--faint); border-radius: 7px; padding: 6px 10px;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px;
+    box-shadow: 0 3px 10px rgb(0 0 0 / 0.12); white-space: nowrap; display: none; z-index: 5;
+  }
+  .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+  .step { background: var(--panel); border: 1px solid var(--faint); border-radius: 10px; padding: 16px 18px; }
+  .step .k { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; color: var(--keel); font-weight: 700; }
+  .step p { margin: 6px 0 0; font-size: 14px; color: var(--muted); }
+  .step code { font-size: 12.5px; background: var(--chip); padding: 1px 5px; border-radius: 4px; }
+  details { font-size: 13.5px; color: var(--muted); margin-top: 10px; }
+  details table { border-collapse: collapse; margin-top: 8px; }
+  details td, details th { padding: 3px 12px 3px 0; text-align: left;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12.5px; }
+  footer { color: var(--muted); font-size: 13px; border-top: 1px solid var(--faint); padding-top: 18px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>keel<span class="tld">.</span></h1>
+    <div class="sub">Cross-session neural decoding on FALCON H1 — a decoder that survives
+      day-to-day brain drift with ~50 s of unlabeled morning data, a drift alarm, and a
+      real-time budget it barely notices.</div>
+  </header>
+
+  <section>
+    <div class="eyebrow">Hand replay · held-out day, never trained on</div>
+    <h2>Watch the same brain signals drive both hands</h2>
+    <p class="lede">On this dataset the decodable movement lives in the wrist and grasp
+      dimensions (per-dim R² up to 0.65; translation is near chance for every decoder on
+      H1), so the demo shows the hand. The left hand replays the participant's intended
+      wrist roll and grasp; the right is driven purely by keel's decode of the neural
+      data, one 20 ms bin at a time. Flip the decoder to <b>frozen</b> to see what
+      day-to-day drift does when the morning calibration is skipped — same weights, same
+      day, only the 50-second stats refresh differs.</p>
+    <div class="panel">
+      <div class="row" style="justify-content: space-between;">
+        <div class="row">
+          <button class="play" id="play">Play</button>
+          <div class="seg" role="group" aria-label="Decoder">
+            <button id="mode-adapted" aria-pressed="true">Adapted</button>
+            <button id="mode-frozen" aria-pressed="false">Frozen</button>
+          </div>
+          <div class="seg" role="group" aria-label="Session">
+            <button id="btn-S6" aria-pressed="true">Day S6</button>
+            <button id="btn-S11" aria-pressed="false">Day S11</button>
+          </div>
+        </div>
+        <div class="row">
+          <span class="chip" id="arm-r2"></span>
+          <span class="lamp" id="lamp"><i></i><span id="lamp-text">drift ok</span></span>
+        </div>
+      </div>
+      <div class="arms">
+        <div class="armbox"><canvas id="arm-true" width="500" height="340"></canvas>
+          <div class="armlabel" style="color: var(--ref)">Actual hand</div></div>
+        <div class="armbox"><canvas id="arm-pred" width="500" height="340"></canvas>
+          <div class="armlabel" style="color: var(--keel)">keel decode</div></div>
+      </div>
+      <div class="row" style="margin-top: 12px;">
+        <span class="chip mono" id="clock">0.0 s</span>
+        <input type="range" id="scrub" min="0" max="1249" value="0" aria-label="Scrub">
+        <select id="speed" class="mono" style="background: var(--chip); color: var(--ink); border: 1px solid var(--faint); border-radius: 6px; padding: 4px 8px;">
+          <option value="1">1×</option><option value="2" selected>2×</option><option value="4">4×</option>
+        </select>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">The numbers · 5 seeds unless marked</div>
+    <div class="tiles">
+      <div class="tile"><div class="big">0.343 <small>± 0.010</small></div>
+        <div class="lbl">Held-out few-shot R² — from 0.055 at the ridge baseline</div></div>
+      <div class="tile"><div class="big">0.122 <small>ms p99</small></div>
+        <div class="lbl">Per-bin latency, one CPU thread — 0.6% of the 20 ms budget</div></div>
+      <div class="tile"><div class="big">4 <small>µs</small></div>
+        <div class="lbl">Drift monitor cost per bin; score correlates −0.82 with decoder R²</div></div>
+      <div class="tile"><div class="big">0 <small>labels</small></div>
+        <div class="lbl">Per-day adaptation is a stats refresh from ~50 s of unlabeled data</div></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">Under the hood · the trace behind the arm</div>
+    <h2>Decoded velocity vs. what the arm actually did</h2>
+    <p class="lede">The grasp dimension with the most movement on the selected day, decoded by the
+      mode chosen above. The frozen decoder's trace visibly loses the envelope that the
+      adapted one keeps.</p>
+    <div class="panel">
+      <div class="row" style="justify-content: space-between; margin-bottom: 8px;">
+        <div class="legend">
+          <span class="key"><span class="swatch" style="background: var(--keel)"></span><span id="trace-mode">keel (adapted)</span></span>
+          <span class="key"><span class="swatch" style="background: var(--ref)"></span>actual velocity</span>
+        </div>
+        <span class="chip" id="trace-r2"></span>
+      </div>
+      <div class="chartwrap"><svg id="trace" viewBox="0 0 980 300" role="img"
+        aria-label="Decoded versus actual velocity"></svg>
+        <div class="tip" id="trace-tip"></div></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">The journey · 13 phases</div>
+    <h2>Held-out accuracy, milestone by milestone</h2>
+    <p class="lede">Each bar is the decoder's R² on days it never trained on. The dashed mark is
+      held-in performance (0.616) — the ceiling drift takes away and adaptation claws back.</p>
+    <div class="panel">
+      <div class="chartwrap"><svg id="journey" viewBox="0 0 980 250" role="img"
+        aria-label="Held-out R² by milestone"></svg>
+        <div class="tip" id="journey-tip"></div></div>
+      <details><summary>Data table</summary><table id="journey-table"></table></details>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">Drift monitor · no labels used</div>
+    <h2>Every drifted day separates from every training day</h2>
+    <p class="lede">Left: mean input-shift score per session, in training standard deviations —
+      days the decoder trained on stay under the alarm threshold; every later day crosses it.
+      Right: the score streaming through the selected day, against its own morning threshold.</p>
+    <div class="row" style="align-items: stretch;">
+      <div class="panel" style="flex: 1 1 420px;">
+        <div class="chartwrap"><svg id="sessions" viewBox="0 0 480 260" role="img"
+          aria-label="Mean drift score per session"></svg>
+          <div class="tip" id="sessions-tip"></div></div>
+        <div class="legend" style="margin-top: 6px;">
+          <span class="key"><span class="swatch" style="background: var(--ref)"></span>trained days</span>
+          <span class="key"><span class="swatch" style="background: var(--keel)"></span>held-out days</span>
+          <span class="key"><span class="swatch" style="background: var(--alarm); height: 2px;"></span>alarm threshold</span>
+        </div>
+        <details><summary>Data table</summary><table id="sessions-table"></table></details>
+      </div>
+      <div class="panel" style="flex: 1 1 420px;">
+        <div class="chartwrap"><svg id="drift" viewBox="0 0 480 260" role="img"
+          aria-label="Streaming drift score for the selected day"></svg>
+          <div class="tip" id="drift-tip"></div></div>
+        <div class="legend" style="margin-top: 6px;">
+          <span class="key"><span class="swatch" style="background: var(--keel)"></span>live score, <span id="drift-session">S6</span></span>
+          <span class="key"><span class="swatch" style="background: var(--alarm); height: 2px;"></span>this day's threshold</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">How a day works</div>
+    <div class="steps">
+      <div class="step"><div class="k">1 · CALIBRATE</div>
+        <p><code>decoder.calibrate(morning_spikes)</code> — ~50 s of unlabeled data sets the day's
+        input statistics and arms the drift alarm. No labels, no gradient steps.</p></div>
+      <div class="step"><div class="k">2 · STREAM</div>
+        <p><code>decoder.step(bin)</code> every 20 ms returns the velocity command plus a drift
+        score — p99 latency 0.122 ms, bit-equal to the offline evaluation.</p></div>
+      <div class="step"><div class="k">3 · WATCH</div>
+        <p>The score tracks decoder damage without seeing a label (r = −0.82). Cross the
+        threshold and the day is flagged for recalibration.</p></div>
+    </div>
+  </section>
+
+  <footer>
+    Everything on this page was produced by the real seed-0 checkpoint on real held-out FALCON H1
+    recordings (DANDI 000954, human intracortical; velocities ×1000; hand is a rendering of the
+    decoded wrist-roll and three grasp dimensions, the decodable content of H1). Regenerate with
+    <span class="mono">python scripts/export_demo.py</span> · full method in
+    <span class="mono">REPORT.md</span> · 93 tests · January 2027.
+  </footer>
+</main>
+
+<script>
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const NS = "http://www.w3.org/2000/svg";
+const el = (tag, attrs, parent) => {
+  const node = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  if (parent) parent.appendChild(node);
+  return node;
+};
+const fmt = x => (Math.round(x * 1000) / 1000).toFixed(3);
+
+const JOURNEY = [
+  { label: "Ridge, zero-shot", v: 0.055, note: "deterministic" },
+  { label: "Ridge + bias recenter", v: 0.125, note: "deterministic" },
+  { label: "GRU, zero-shot", v: 0.169, note: "± 0.014, 5 seeds" },
+  { label: "GRU + read-ins + selection", v: 0.316, note: "single seed" },
+  { label: "Augmented GRU + restats", v: 0.343, note: "± 0.010, 5 seeds" },
+];
+const HELD_IN = 0.616;
+const SESSIONS = [
+  ["S0", 0.194, 0], ["S1", 0.159, 0], ["S2", 0.145, 0], ["S3", 0.182, 0],
+  ["S4", 0.143, 0], ["S5", 0.177, 0], ["S6", 0.237, 1], ["S7", 0.226, 1],
+  ["S8", 0.221, 1], ["S9", 0.278, 1], ["S10", 0.266, 1], ["S11", 0.254, 1], ["S12", 0.277, 1],
+];
+const THRESHOLD = 0.194;
+
+let DATA = null, session = "S6", mode = "adapted";
+
+// ---------- helpers ----------------------------------------------------------
+const col = (rows, d) => rows.map(r => r[d]);
+const variance = v => {
+  const xs = v.filter(x => x != null);
+  const m = xs.reduce((a, b) => a + b, 0) / xs.length;
+  return xs.reduce((a, b) => a + (b - m) ** 2, 0) / xs.length;
+};
+function tipFollow(tip, wrap, evt, html) {
+  tip.innerHTML = html;
+  tip.style.display = "block";
+  const r = wrap.getBoundingClientRect();
+  let x = evt.clientX - r.left + 14, y = evt.clientY - r.top - 10;
+  if (x + tip.offsetWidth > r.width - 4) x -= tip.offsetWidth + 24;
+  tip.style.left = x + "px"; tip.style.top = y + "px";
+}
+
+// ---------- hand simulation --------------------------------------------------
+// Leaky integration of decoded wrist-roll (rx) and grasp velocities (g1-g3)
+// -> a hand posture: roll rotates the hand, each grasp dim drives one finger.
+// Translation dims are excluded on purpose: they are near chance for every
+// decoder on H1, so animating them would show noise, not decoding.
+const ARM = { frame: 0, playing: false, raf: null, last: 0 };
+const HAND_DIMS = [3, 4, 5, 6]; // rx, g1, g2, g3
+let GEO = null;
+
+function buildGeo(s) {
+  const integrate = (rows, d) => {
+    let x = 0; const out = [];
+    for (const r of rows) { x = x * 0.99 + (r[d] ?? 0); out.push(x); }
+    return out;
+  };
+  const series = {};
+  for (const key of ["true", "adapted", "frozen"])
+    series[key] = Object.fromEntries(HAND_DIMS.map(d => [d, integrate(s[key], d)]));
+  const range = {};
+  for (const d of HAND_DIMS) {
+    const all = series.true[d].concat(series.adapted[d], series.frozen[d]);
+    range[d] = [Math.min(...all), Math.max(...all)];
+  }
+  return { series, range };
+}
+const normed = (key, d, frame) => {
+  const [lo, hi] = GEO.range[d];
+  return Math.min(1, Math.max(0, (GEO.series[key][d][frame] - lo) / ((hi - lo) || 1)));
+};
+
+function drawHand(canvas, key, accent, frame) {
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = css("--chip"); ctx.fillRect(0, 0, W, H);
+
+  const cx = W / 2, cy = H * 0.60;
+  const roll = (normed(key, 3, frame) - 0.5) * 1.1;          // wrist roll, rad
+  const up = -Math.PI / 2 + roll;
+
+  // forearm: from the palm's heel, opposite the hand direction, off-canvas
+  ctx.lineCap = "round";
+  ctx.strokeStyle = css("--muted"); ctx.lineWidth = 13;
+  ctx.beginPath();
+  ctx.moveTo(cx - 28 * Math.cos(up), cy - 28 * Math.sin(up));
+  ctx.lineTo(cx - 180 * Math.cos(up), cy - 180 * Math.sin(up)); ctx.stroke();
+
+  // palm
+  ctx.fillStyle = css("--panel"); ctx.strokeStyle = css("--muted"); ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(cx, cy, 30, 0, 7); ctx.fill(); ctx.stroke();
+
+  // three fingers: g1, g2, g3; openness widens the fan and uncurls the tip
+  [4, 5, 6].forEach((d, i) => {
+    const o = normed(key, d, frame);
+    const dir = up + (i - 1) * (0.28 + 0.55 * o);
+    const curl = (1 - o) * 1.15 * (i === 1 ? 1 : (1 - i)); // outer fingers curl inward
+    const bx = cx + 30 * Math.cos(dir), by = cy + 30 * Math.sin(dir);
+    const mx = bx + 50 * Math.cos(dir), my = by + 50 * Math.sin(dir);
+    const tipDir = dir + (i === 1 ? (1 - o) * 0.9 : curl);
+    const tx2 = mx + 42 * Math.cos(tipDir), ty2 = my + 42 * Math.sin(tipDir);
+    ctx.strokeStyle = css("--muted"); ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(mx, my); ctx.stroke();
+    ctx.strokeStyle = accent; ctx.lineWidth = 6;
+    ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(tx2, ty2); ctx.stroke();
+    ctx.fillStyle = accent;
+    ctx.beginPath(); ctx.arc(tx2, ty2, 4.5, 0, 7); ctx.fill();
+  });
+
+  // aperture readout: mean grasp openness as a thin arc under the hand
+  const mean = (normed(key, 4, frame) + normed(key, 5, frame) + normed(key, 6, frame)) / 3;
+  ctx.strokeStyle = accent; ctx.lineWidth = 4; ctx.globalAlpha = 0.85;
+  ctx.beginPath(); ctx.arc(cx, cy, 44, Math.PI * 0.75, Math.PI * (0.75 + 1.5 * mean)); ctx.stroke();
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = css("--muted");
+  ctx.font = "11px ui-monospace, Menlo, monospace";
+  ctx.fillText("grasp " + Math.round(mean * 100) + "%", 14, H - 14);
+}
+
+function renderFrame() {
+  const s = DATA.sessions[session];
+  const f = ARM.frame;
+  drawHand(document.getElementById("arm-true"), "true", css("--ref"), f);
+  drawHand(document.getElementById("arm-pred"), mode, css("--keel"), f);
+  document.getElementById("clock").textContent = (f * DATA.bin_s).toFixed(1) + " s";
+  document.getElementById("scrub").value = f;
+  const score = s.drift[Math.min(s.drift.length - 1, Math.floor(f / 5))];
+  const lamp = document.getElementById("lamp");
+  const over = score > s.threshold;
+  lamp.classList.toggle("on", over);
+  document.getElementById("lamp-text").textContent =
+    over ? `drift ${score.toFixed(2)} SD — over threshold` : `drift ${score.toFixed(2)} SD`;
+}
+
+function tick(now) {
+  if (!ARM.playing) return;
+  const speed = Number(document.getElementById("speed").value);
+  const step = Math.max(1, Math.round((now - ARM.last) / (DATA.bin_s * 1000) * speed));
+  ARM.last = now;
+  ARM.frame += step;
+  const n = DATA.sessions[session].true.length;
+  if (ARM.frame >= n) ARM.frame = 0;
+  renderFrame();
+  ARM.raf = requestAnimationFrame(tick);
+}
+function setPlaying(on) {
+  ARM.playing = on;
+  document.getElementById("play").textContent = on ? "Pause" : "Play";
+  if (on) { ARM.last = performance.now(); ARM.raf = requestAnimationFrame(tick); }
+  else cancelAnimationFrame(ARM.raf);
+}
+document.getElementById("play").addEventListener("click", () => setPlaying(!ARM.playing));
+document.getElementById("scrub").addEventListener("input", e => {
+  ARM.frame = Number(e.target.value); renderFrame();
+});
+
+// ---------- charts -----------------------------------------------------------
+function segmentsOf(values) {
+  const out = []; let run = null;
+  values.forEach((v, i) => {
+    if (v == null) { run = null; return; }
+    if (!run) { run = { start: i, pts: [] }; out.push(run); }
+    run.pts.push(v);
+  });
+  return out;
+}
+
+function drawTrace() {
+  const svg = document.getElementById("trace");
+  svg.innerHTML = "";
+  const s = DATA.sessions[session];
+  const gv = [4, 5, 6].map(d => variance(col(s.true, d)));
+  const dim = [4, 5, 6][gv.indexOf(Math.max(...gv))];
+  const truth = col(s.true, dim), pred = col(s[mode], dim);
+  const W = 980, H = 300, L = 46, R = 12, T = 14, B = 30;
+  const n = truth.length;
+  const finite = truth.filter(v => v != null).concat(pred);
+  const lo = Math.min(...finite), hi = Math.max(...finite), pad = (hi - lo) * 0.08;
+  const y = v => T + (H - T - B) * (1 - (v - (lo - pad)) / ((hi + pad) - (lo - pad)));
+  const x = i => L + (W - L - R) * (i / (n - 1));
+
+  const gridVals = lo < 0 && hi > 0 ? [lo, 0, hi] : [lo, (lo + hi) / 2, hi];
+  for (const g of gridVals) {
+    el("line", { x1: L, x2: W - R, y1: y(g), y2: y(g), stroke: css("--grid"),
+      "stroke-width": g === 0 ? 1.4 : 1 }, svg);
+    el("text", { x: L - 8, y: y(g) + 4, "text-anchor": "end" }, svg).textContent = fmt(g);
+  }
+  for (const sec of [0, 5, 10, 15, 20, 25]) {
+    const i = Math.min(n - 1, Math.round(sec / DATA.bin_s));
+    el("text", { x: x(i), y: H - 10, "text-anchor": "middle" }, svg).textContent = sec + " s";
+  }
+  const path = (vals, color, width) => {
+    for (const seg of segmentsOf(vals)) {
+      const d = seg.pts.map((v, j) =>
+        (j ? "L" : "M") + x(seg.start + j).toFixed(1) + " " + y(v).toFixed(1)).join("");
+      el("path", { d, fill: "none", stroke: color, "stroke-width": width,
+        "stroke-linejoin": "round", "stroke-linecap": "round" }, svg);
+    }
+  };
+  path(truth, css("--ref"), 1.6);
+  path(pred, css("--keel"), 2.2);
+
+  document.getElementById("trace-mode").textContent = `keel (${mode})`;
+  document.getElementById("trace-r2").textContent =
+    `R² ${(mode === "adapted" ? s.r2_adapted : s.r2_frozen).toFixed(3)} · all 7 dims, this day`;
+  document.getElementById("arm-r2").textContent =
+    `R² ${(mode === "adapted" ? s.r2_adapted : s.r2_frozen).toFixed(3)} (${mode})`;
+
+  const wrap = svg.parentElement, tip = document.getElementById("trace-tip");
+  const cross = el("line", { y1: T, y2: H - B, stroke: css("--muted"),
+    "stroke-width": 1, "stroke-dasharray": "3 3", visibility: "hidden" }, svg);
+  svg.addEventListener("pointermove", evt => {
+    const box = svg.getBoundingClientRect();
+    const i = Math.max(0, Math.min(n - 1,
+      Math.round(((evt.clientX - box.left) / box.width * W - L) / (W - L - R) * (n - 1))));
+    cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i));
+    cross.setAttribute("visibility", "visible");
+    const tv = truth[i] == null ? "—" : fmt(truth[i]);
+    tipFollow(tip, wrap, evt,
+      `t = ${(i * DATA.bin_s).toFixed(2)} s<br>keel <b>${fmt(pred[i])}</b> · actual <b>${tv}</b>`);
+  });
+  svg.addEventListener("pointerleave", () => {
+    tip.style.display = "none"; cross.setAttribute("visibility", "hidden"); });
+}
+
+function drawJourney() {
+  const svg = document.getElementById("journey");
+  svg.innerHTML = "";
+  const W = 980, H = 250, L = 250, R = 130, T = 12, rowH = (H - T - 26) / JOURNEY.length;
+  const xmax = 0.65;
+  const x = v => L + (W - L - R) * (v / xmax);
+  for (const g of [0, 0.2, 0.4, 0.6]) {
+    el("line", { x1: x(g), x2: x(g), y1: T, y2: H - 26, stroke: css("--grid") }, svg);
+    el("text", { x: x(g), y: H - 8, "text-anchor": "middle" }, svg).textContent = g.toFixed(1);
+  }
+  el("line", { x1: x(HELD_IN), x2: x(HELD_IN), y1: T, y2: H - 26, stroke: css("--ref"),
+    "stroke-width": 1.5, "stroke-dasharray": "5 4" }, svg);
+  el("text", { x: x(HELD_IN) - 6, y: T + 12, "text-anchor": "end", fill: css("--ref") }, svg)
+    .textContent = "held-in 0.616";
+
+  const wrap = svg.parentElement, tip = document.getElementById("journey-tip");
+  JOURNEY.forEach((d, i) => {
+    const yy = T + i * rowH + rowH * 0.18, hh = rowH * 0.58;
+    const bar = el("rect", { x: x(0), y: yy, width: Math.max(2, x(d.v) - x(0)), height: hh,
+      rx: 4, fill: css("--keel") }, svg);
+    el("text", { x: L - 12, y: yy + hh / 2 + 4, "text-anchor": "end", fill: css("--ink") }, svg)
+      .textContent = d.label;
+    el("text", { x: x(d.v) + 8, y: yy + hh / 2 + 4, class: "dl", fill: css("--ink") }, svg)
+      .textContent = d.v.toFixed(3);
+    bar.addEventListener("pointermove", evt =>
+      tipFollow(tip, wrap, evt, `${d.label}<br>R² <b>${d.v.toFixed(3)}</b> · ${d.note}`));
+    bar.addEventListener("pointerleave", () => tip.style.display = "none");
+  });
+  document.getElementById("journey-table").innerHTML =
+    "<tr><th>Milestone</th><th>Held-out R²</th><th>Note</th></tr>" +
+    JOURNEY.map(d => `<tr><td>${d.label}</td><td>${d.v.toFixed(3)}</td><td>${d.note}</td></tr>`).join("");
+}
+
+function drawSessions() {
+  const svg = document.getElementById("sessions");
+  svg.innerHTML = "";
+  const W = 480, H = 260, L = 40, R = 10, T = 14, B = 34;
+  const ymax = 0.3;
+  const y = v => T + (H - T - B) * (1 - v / ymax);
+  const bw = (W - L - R) / SESSIONS.length;
+  for (const g of [0, 0.1, 0.2, 0.3]) {
+    el("line", { x1: L, x2: W - R, y1: y(g), y2: y(g), stroke: css("--grid") }, svg);
+    el("text", { x: L - 6, y: y(g) + 4, "text-anchor": "end" }, svg).textContent = g.toFixed(1);
+  }
+  const wrap = svg.parentElement, tip = document.getElementById("sessions-tip");
+  SESSIONS.forEach(([name, v, heldOut], i) => {
+    const xx = L + i * bw + bw * 0.14;
+    const bar = el("rect", { x: xx, y: y(v), width: bw * 0.72, height: y(0) - y(v), rx: 3,
+      fill: heldOut ? css("--keel") : css("--ref") }, svg);
+    el("text", { x: xx + bw * 0.36, y: H - 16, "text-anchor": "middle" }, svg).textContent = name;
+    bar.addEventListener("pointermove", evt => tipFollow(tip, wrap, evt,
+      `${name} · ${heldOut ? "held-out" : "trained"}<br>mean score <b>${v.toFixed(3)}</b> SD`));
+    bar.addEventListener("pointerleave", () => tip.style.display = "none");
+  });
+  el("line", { x1: L, x2: W - R, y1: y(THRESHOLD), y2: y(THRESHOLD), stroke: css("--alarm"),
+    "stroke-width": 1.6, "stroke-dasharray": "5 4" }, svg);
+  document.getElementById("sessions-table").innerHTML =
+    "<tr><th>Session</th><th>Split</th><th>Mean score (SD)</th></tr>" +
+    SESSIONS.map(([n, v, h]) =>
+      `<tr><td>${n}</td><td>${h ? "held-out" : "trained"}</td><td>${v.toFixed(3)}</td></tr>`).join("");
+}
+
+function drawDrift() {
+  const svg = document.getElementById("drift");
+  svg.innerHTML = "";
+  const s = DATA.sessions[session];
+  const scores = s.drift, n = scores.length;
+  const W = 480, H = 260, L = 44, R = 10, T = 14, B = 34;
+  const steady = scores.slice(Math.min(25, n >> 1));
+  const hi = Math.max(...steady, s.threshold) * 1.6;
+  const y = v => T + (H - T - B) * (1 - v / hi);
+  const x = i => L + (W - L - R) * (i / (n - 1));
+  for (const g of [0, hi / 2, hi]) {
+    el("line", { x1: L, x2: W - R, y1: y(g), y2: y(g), stroke: css("--grid") }, svg);
+    el("text", { x: L - 6, y: y(g) + 4, "text-anchor": "end" }, svg).textContent = g.toFixed(2);
+  }
+  for (const sec of [0, 5, 10, 15, 20, 25]) {
+    const i = Math.min(n - 1, Math.round(sec / (DATA.bin_s * 5)));
+    el("text", { x: x(i), y: H - 16, "text-anchor": "middle" }, svg).textContent = sec + " s";
+  }
+  const d = scores.map((v, i) => (i ? "L" : "M") + x(i).toFixed(1) + " " + y(v).toFixed(1)).join("");
+  el("path", { d: d + `L${x(n - 1)} ${y(0)}L${x(0)} ${y(0)}Z`, fill: css("--keel"),
+    opacity: 0.12, stroke: "none" }, svg);
+  el("path", { d, fill: "none", stroke: css("--keel"), "stroke-width": 2 }, svg);
+  el("line", { x1: L, x2: W - R, y1: y(s.threshold), y2: y(s.threshold), stroke: css("--alarm"),
+    "stroke-width": 1.6, "stroke-dasharray": "5 4" }, svg);
+  el("text", { x: W - R, y: y(s.threshold) - 6, "text-anchor": "end", fill: css("--alarm") }, svg)
+    .textContent = "threshold " + s.threshold.toFixed(3);
+  document.getElementById("drift-session").textContent = session;
+
+  const wrap = svg.parentElement, tip = document.getElementById("drift-tip");
+  svg.addEventListener("pointermove", evt => {
+    const box = svg.getBoundingClientRect();
+    const i = Math.max(0, Math.min(n - 1,
+      Math.round(((evt.clientX - box.left) / box.width * W - L) / (W - L - R) * (n - 1))));
+    tipFollow(tip, wrap, evt,
+      `t = ${(i * DATA.bin_s * 5).toFixed(1)} s<br>score <b>${scores[i].toFixed(3)}</b> SD`);
+  });
+  svg.addEventListener("pointerleave", () => tip.style.display = "none");
+}
+
+// ---------- wiring -----------------------------------------------------------
+function refresh() {
+  GEO = buildGeo(DATA.sessions[session]);
+  const n = DATA.sessions[session].true.length;
+  document.getElementById("scrub").max = n - 1;
+  if (ARM.frame >= n) ARM.frame = 0;
+  renderFrame(); drawTrace(); drawDrift();
+}
+function setSession(s) {
+  session = s; ARM.frame = 0;
+  for (const id of ["S11", "S6"])
+    document.getElementById("btn-" + id).setAttribute("aria-pressed", String(id === s));
+  refresh();
+}
+function setMode(m) {
+  mode = m;
+  document.getElementById("mode-adapted").setAttribute("aria-pressed", String(m === "adapted"));
+  document.getElementById("mode-frozen").setAttribute("aria-pressed", String(m === "frozen"));
+  renderFrame(); drawTrace();
+}
+document.getElementById("btn-S11").addEventListener("click", () => setSession("S11"));
+document.getElementById("btn-S6").addEventListener("click", () => setSession("S6"));
+document.getElementById("mode-adapted").addEventListener("click", () => setMode("adapted"));
+document.getElementById("mode-frozen").addEventListener("click", () => setMode("frozen"));
+
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+  if (DATA) { renderFrame(); drawTrace(); drawJourney(); drawSessions(); drawDrift(); }
+});
+
+fetch("demo_data.json").then(r => r.json()).then(d => {
+  DATA = d;
+  refresh(); drawJourney(); drawSessions();
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) setPlaying(true);
+}).catch(() => {
+  document.querySelector(".sub").textContent =
+    "demo_data.json not found — serve this folder over HTTP (python -m http.server) " +
+    "after running scripts/export_demo.py.";
+});
+</script>
+</body>
+</html>

@@ -3,6 +3,22 @@
 Cross-session neural decoding on the [FALCON benchmark](https://snel-repo.github.io/falcon/),
 with a drift monitor and a real-time inference path.
 
+## Demo
+
+`docs/` is a static demo page: a robot-arm replay of a held-out session driven
+by the real decoder (ground truth vs decode, side by side), with an
+adapted-vs-frozen toggle that makes day-to-day drift visible, plus the drift
+monitor and the results dashboard. All traces come from the real seed-0
+checkpoint on real held-out recordings.
+
+```bash
+python scripts/export_demo.py        # regenerate docs/demo_data.json
+(cd docs && python -m http.server)   # view at http://localhost:8000
+```
+
+To publish it, enable GitHub Pages for the repo (Settings → Pages → deploy
+from branch, `main` / `docs/`).
+
 ## Setup
 
 ```bash
