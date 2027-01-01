@@ -121,13 +121,15 @@ def masked_mse(pred: torch.Tensor, y: torch.Tensor, mask: torch.Tensor) -> torch
     return ((pred - y) ** 2 * weight).sum() / (weight.sum() * y.shape[-1])
 
 
-def train_epoch(model, chunks, optimizer, batch_size, rng, device) -> float:
+def train_epoch(model, chunks, optimizer, batch_size, rng, device, augment=None) -> float:
     model.train()
     order = rng.permutation(len(chunks))
     losses = []
     for i in range(0, len(order), batch_size):
         batch = [chunks[j] for j in order[i : i + batch_size]]
         x = pad_sequence([c[0] for c in batch], batch_first=True).to(device)
+        if augment is not None:
+            x = augment(x, rng)
         y = pad_sequence([c[1] for c in batch], batch_first=True).to(device)
         mask = pad_sequence([c[2] for c in batch], batch_first=True).to(device)
         pred, _ = model(x)

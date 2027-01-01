@@ -81,8 +81,11 @@ def transform_recordings(recordings, smooth: int, use_sqrt: bool):
     return out
 
 
-def fit_gru(train, val, cfg: dict, args) -> tuple[TorchDecoder, float, int]:
-    """Phase 3 training recipe under one config. Returns (decoder, best minival R2, epoch)."""
+def fit_gru(train, val, cfg: dict, args, make_augment=None) -> tuple[TorchDecoder, float, int]:
+    """Phase 3 training recipe under one config. Returns (decoder, best minival R2, epoch).
+
+    make_augment, if given, is called with (mean, std) and returns an
+    augment(x, rng) callable passed through to train_epoch."""
     torch.manual_seed(args.seed)
     rng = np.random.default_rng(args.seed)
 
@@ -94,10 +97,11 @@ def fit_gru(train, val, cfg: dict, args) -> tuple[TorchDecoder, float, int]:
     model = GRUDecoder(n_channels, n_out, cfg["hidden"], cfg["dropout"])
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr, weight_decay=cfg["weight_decay"])
     decoder = TorchDecoder(model, mean, std, y_scale, "cpu")
+    augment = make_augment(mean, std) if make_augment is not None else None
 
     best_r2, best_state, best_epoch = -np.inf, None, -1
     for epoch in range(args.epochs):
-        train_epoch(model, chunks, optimizer, args.batch_size, rng, "cpu")
+        train_epoch(model, chunks, optimizer, args.batch_size, rng, "cpu", augment)
         val_r2 = mean_r2(r2_by_session(decoder, val))
         if val_r2 > best_r2:
             best_r2, best_state, best_epoch = val_r2, copy.deepcopy(model.state_dict()), epoch

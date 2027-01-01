@@ -26,4 +26,5 @@ python scripts/drift_monitor.py    # phase 5: online drift monitor
 python scripts/realtime.py         # phase 6: streaming decoder + monitor, latency check
 python scripts/strategy_select.py  # phase 7: pick each day's adaptation on its calib tail
 python scripts/sweep_gru.py        # phase 8: input smoothing / capacity sweep
+python scripts/augment_gru.py      # phase 10: drift augmentation (gain/offset/dropout jitter)
 ```
