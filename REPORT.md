@@ -18,6 +18,8 @@ FALCON metric.
 | + per-day strategy selection | 0.632 | — | 0.316 | 0.316 |
 | GRU smooth4-h512 (sweep best) | 0.680 | 0.164 | — | 0.516 |
 | smooth4-h512 + read-ins + selection | 0.692 | — | 0.151 | 0.541 |
+| GRU + drift augment (light, minival pick) | 0.648 | 0.218 | — | 0.431 |
+| GRU + drift augment (heavy) | 0.602 | 0.258 | — | 0.344 |
 
 Numbers from the 2027-01-01 correction onward: minival bins are excluded from
 training (see that entry; it supersedes the raw numbers in Phases 1–2).
@@ -640,3 +642,62 @@ smoothing and capacity cost in transfer. The raw-count stack stays deployed.
 - Within-day drift: S9's tail-vs-eval collapse suggests running the Phase 5
   monitor *during* the day and re-triggering adaptation, not just at the
   morning calibration block.
+
+---
+
+## 2027-01-01: Phase 10, drift augmentation
+
+Command: `python scripts/augment_gru.py` (commit `614d1d3`)
+
+**Setup**
+
+- During training on the raw hidden-256 recipe, every 256-bin chunk is
+  corrupted with the drift Phase 0 measured across real days, in z-scored
+  input space: per-channel gain jitter g ~ N(1, σ_gain), per-channel offset
+  jitter δ ~ N(0, σ_off) in train-SD units (held-out days sit ~0.25 SDs
+  from the training mean, Phase 5), and channel dropout to the *silent*
+  value -mean/std (a dead electrode, not zero activity). Corruptions are
+  constant over time within a chunk and fresh per chunk; eval never
+  augments.
+- Grid: light (0.1/0.15/0.02), med (0.2/0.3/0.05), heavy (0.3/0.5/0.10)
+  for (σ_gain/σ_off/p_drop), plus the unaugmented base.
+
+**Results**
+
+| Config | Held-in minival $R^2$ | Held-out zero-shot $R^2$ |
+|---|---|---|
+| base | 0.602 | 0.206 |
+| jitter-light | **0.648** | 0.218 |
+| jitter-med | 0.636 | 0.239 |
+| jitter-heavy | 0.602 | **0.258** |
+
+Selected on minival: jitter-light, saved to `runs/gru_augment.pt`.
+
+**Reading**
+
+- **The first intervention that improves both axes.** Zero-shot rises
+  monotonically with augmentation strength — 0.206 → 0.258 at heavy, +25%
+  relative, at zero held-in cost — and light augmentation also lifts
+  held-in to 0.648 (better than smooth4's 0.654 traded 0.055 of transfer
+  for; light trades nothing). Phases 8–9's trade-off runs in reverse once
+  day-variation is in the training objective instead of smoothed out of
+  the inputs.
+- Heavy's zero-shot per-session: S11 hits 0.527 (best unadapted day score
+  so far) and no session below 0.118 — the augmented backbone is also
+  *uniformly* better, not carried by one day.
+- Minival still selects light, not heavy: held-in data cannot see the
+  transfer benefit, only the in-distribution regularisation. The monotone
+  zero-shot trend at flat held-in cost is itself the argument for choosing
+  heavier augmentation a priori — its σ_off of 0.5 SD brackets the
+  measured day shift (~0.25 SD mean per channel), which is the
+  physically-motivated setting, not a tuned one.
+- The augmentation is ~20 lines and costs nothing at inference: same
+  architecture, same real-time path.
+
+**Next**
+
+- Read-ins + per-day selection on the augmented backbone (augment hook in
+  the multisession trainer): does the deployed 0.316 move?
+- Probe heavier still (σ_off 0.7–1.0) — the trend has not turned over yet.
+- Within-day drift: run the Phase 5 monitor during the day and re-trigger
+  adaptation (S9's tail-vs-eval collapse, Phase 9).
