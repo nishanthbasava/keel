@@ -1,0 +1,51 @@
+# Offline-scoring decoder service. ONE replica per signal stream: the
+# decoder is stateful (GRU hidden state, monitor EMA), so replicas behind
+# one Service would each hold different state. Never scale this with
+# `replicas:`; deploy one named instance per stream instead. The real-time
+# control loop runs co-located with the signal source, not here.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keel-serve
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate # two live pods would both own the stream state
+  selector:
+    matchLabels: { app: keel-serve }
+  template:
+    metadata:
+      labels: { app: keel-serve }
+    spec:
+      containers:
+        - name: serve
+          image: keel-serve:latest
+          env:
+            # A checkpoint the sweep wrote to the shared results volume.
+            - { name: KEEL_CHECKPOINT, value: /results/readin_s0.pt }
+          ports:
+            - containerPort: 8000
+          readinessProbe:
+            httpGet: { path: /health, port: 8000 }
+            initialDelaySeconds: 5
+          livenessProbe:
+            httpGet: { path: /health, port: 8000 }
+            periodSeconds: 15
+          resources:
+            requests: { cpu: "1", memory: 2Gi }
+            limits: { memory: 3Gi }
+          volumeMounts:
+            - { name: results, mountPath: /results, readOnly: true }
+      volumes:
+        - name: results
+          persistentVolumeClaim: { claimName: keel-results }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keel-serve
+spec:
+  selector: { app: keel-serve }
+  ports:
+    - port: 8000
+      targetPort: 8000

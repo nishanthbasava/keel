@@ -38,3 +38,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build experiment image
         run: docker build -t keel .
+      - name: Build serving image
+        run: docker build -f Dockerfile.serve -t keel-serve .

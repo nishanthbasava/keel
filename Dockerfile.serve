@@ -1,0 +1,11 @@
+# Serving image: the experiment image plus the API layer.
+# Build the base first:  docker build -t keel .
+# Then:                  docker build -f Dockerfile.serve -t keel-serve .
+FROM keel:latest
+
+COPY requirements-serve.txt .
+RUN pip install --no-cache-dir -r requirements-serve.txt
+
+EXPOSE 8000
+# KEEL_CHECKPOINT must point at a mounted read-in checkpoint.
+ENTRYPOINT ["uvicorn", "--app-dir", "scripts", "serve:app", "--host", "0.0.0.0", "--port", "8000"]

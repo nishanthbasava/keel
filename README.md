@@ -49,3 +49,21 @@ kubectl apply -f k8s/storage.yaml -f k8s/download-job.yaml   # data volume, once
 kubectl apply -f k8s/sweep-job.yaml                          # 5-seed sweep
 python scripts/collect_results.py <results-volume>/*.json    # mean +/- std
 ```
+
+## Serving
+
+`scripts/serve.py` wraps the deployed decoder (augmented backbone + restats
++ drift monitor) as an HTTP API for offline scoring: POST the morning
+calibration block once, then POST spike bins to `/decode`. The decoder is
+stateful, so it serves one stream — one replica per stream, never scaled
+horizontally.
+
+```bash
+pip install -r requirements-serve.txt
+KEEL_CHECKPOINT=runs/seed_sweep/readin_s0.pt \
+    uvicorn --app-dir scripts serve:app --port 8000
+
+# or on the cluster (after the sweep has written checkpoints):
+docker build -f Dockerfile.serve -t keel-serve .
+kubectl apply -f k8s/serve.yaml
+```
