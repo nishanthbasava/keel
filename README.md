@@ -24,4 +24,5 @@ python scripts/gru_baseline.py     # phase 3: GRU baseline (saves runs/gru_basel
 python scripts/readin_gru.py       # phase 4: GRU with per-session read-in layers
 python scripts/drift_monitor.py    # phase 5: online drift monitor
 python scripts/realtime.py         # phase 6: streaming decoder + monitor, latency check
+python scripts/strategy_select.py  # phase 7: pick each day's adaptation on its calib tail
 ```

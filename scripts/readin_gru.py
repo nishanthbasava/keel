@@ -105,6 +105,21 @@ class _RoutedModule(nn.Module):
         return self.model(x, self.session, h)
 
 
+def load_readin(path: Path, device: str = "cpu"):
+    """Rebuild a ReadInGRU and its stats from a checkpoint saved by main().
+
+    Returns (model, mean, std, y_scale)."""
+    ckpt = torch.load(path, map_location=device, weights_only=False)
+    saved = ckpt["args"]
+    n_channels = len(ckpt["mean"])
+    n_out = ckpt["state_dict"]["backbone.readout.bias"].shape[0]
+    model = ReadInGRU(
+        n_channels, n_out, saved["hidden"], saved["dropout"], ckpt["sessions"]
+    ).to(device)
+    model.load_state_dict(ckpt["state_dict"])
+    return model, ckpt["mean"], ckpt["std"], ckpt["y_scale"]
+
+
 def train_multisession_epoch(model, chunks_by_session, optimizer, batch_size, rng, device):
     """One epoch over every session's chunks; each batch stays within a session
     so it can route through that session's read-in."""
