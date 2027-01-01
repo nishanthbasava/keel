@@ -32,6 +32,7 @@ from ridge_baseline import (
     ALPHAS,
     Recording,
     WienerFilter,
+    exclude_minival_bins,
     lagged_features,
     load_split,
     mean_r2,
@@ -112,6 +113,7 @@ def main() -> None:
         )
 
     # Phase 1 base model: fit on held-in-calib, alpha picked on held-in minival.
+    exclude_minival_bins(train, val)
     base = WienerFilter(args.n_lags).fit(train)
     minival_r2 = {alpha: mean_r2(r2_by_session(base.solve(alpha), val)) for alpha in ALPHAS}
     base_alpha = max(minival_r2, key=minival_r2.get)

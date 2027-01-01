@@ -61,6 +61,29 @@ def load_split(data_dir: Path, split: str) -> list[Recording]:
     return sorted(recordings, key=lambda r: (session_index(r.session), r.name))
 
 
+def exclude_minival_bins(calib: list[Recording], minival: list[Recording]) -> int:
+    """Mask minival's bins out of the matching calib recordings, in place.
+
+    FALCON's held-in minival files are prefixes of the corresponding calib
+    files (verified bit-for-bit), so training on full calib and validating on
+    minival is train-set evaluation. Masking the prefix (rather than cutting
+    the arrays) keeps those bins available as causal history. Returns the
+    number of bins excluded.
+    """
+    by_name = {rec.name: rec for rec in minival}
+    excluded = 0
+    for rec in calib:
+        mv = by_name.get(rec.name)
+        if mv is None:
+            continue
+        n_bins = len(mv.spikes)
+        if not np.array_equal(rec.spikes[:n_bins], mv.spikes):
+            raise ValueError(f"{rec.name}: minival is not a prefix of calib")
+        rec.eval_mask[:n_bins] = False
+        excluded += n_bins
+    return excluded
+
+
 def lagged_features(spikes: np.ndarray, n_lags: int) -> np.ndarray:
     """Stack each bin with its n_lags - 1 predecessors: (T, C) -> (T, C * n_lags).
 
@@ -163,7 +186,9 @@ def main() -> None:
             "Run scripts/download_h1.sh first."
         )
 
+    excluded = exclude_minival_bins(train, val)
     print(f"train {len(train)} recordings, minival {len(val)}, held-out {len(held_out)}")
+    print(f"excluded {excluded} minival bins from training (minival is a prefix of calib)")
     print(f"features: {train[0].spikes.shape[1]} channels x {args.n_lags} lags\n")
 
     model = WienerFilter(args.n_lags).fit(train)

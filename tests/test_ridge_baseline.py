@@ -6,6 +6,7 @@ from sklearn.linear_model import Ridge
 from ridge_baseline import (
     Recording,
     WienerFilter,
+    exclude_minival_bins,
     lagged_features,
     mean_r2,
     r2_by_session,
@@ -163,6 +164,35 @@ def test_unscored_bins_do_not_affect_fit_or_score(rng, true_weights):
     assert r2_by_session(model_dirty, [dirty]) == pytest.approx(
         r2_by_session(model_ref, [reference])
     )
+
+
+# --- minival overlap ----------------------------------------------------------
+
+
+def test_exclude_minival_bins_masks_the_prefix(rng, true_weights):
+    calib = make_recording(rng, true_weights, "S0_set_1", n_bins=500)
+    minival = Recording(
+        "S0_set_1", "S0", calib.spikes[:120].copy(), calib.kin[:120].copy(),
+        np.ones(120, dtype=bool),
+    )
+    other = make_recording(rng, true_weights, "S1_set_1", n_bins=300)
+
+    excluded = exclude_minival_bins([calib, other], [minival])
+
+    assert excluded == 120
+    assert not calib.eval_mask[:120].any()
+    assert calib.eval_mask[120:].all()
+    assert other.eval_mask.all()  # no matching minival file, untouched
+    # Spikes stay whole: the masked prefix still serves as causal history.
+    assert len(calib.spikes) == 500
+
+
+def test_exclude_minival_bins_rejects_a_non_prefix(rng, true_weights):
+    calib = make_recording(rng, true_weights, "S0_set_1", n_bins=500)
+    impostor = make_recording(rng, true_weights, "S0_set_1", n_bins=120)
+
+    with pytest.raises(ValueError, match="not a prefix"):
+        exclude_minival_bins([calib], [impostor])
 
 
 # --- session ordering --------------------------------------------------------

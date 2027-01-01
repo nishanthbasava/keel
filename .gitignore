@@ -1,6 +1,7 @@
 # data and experiment outputs stay out of git
 data/
 wandb/
+runs/
 *.nwb
 
 # python

@@ -11,8 +11,12 @@ FALCON metric.
 
 | Model | Held-in minival $R^2$ | Held-out zero-shot $R^2$ | Held-out few-shot $R^2$ | Gap |
 |---|---|---|---|---|
-| Ridge / Wiener filter, 20 lags | 0.324 | -0.016 | — | 0.340 |
-| + few-shot blend (~50 s/day calib) | 0.324 | — | 0.120 | 0.204 |
+| Ridge / Wiener filter, 20 lags | 0.285 | 0.055 | — | 0.230 |
+| + few-shot recenter (~50 s/day calib) | 0.285 | — | 0.125 | 0.160 |
+| GRU, hidden 256 | 0.602 | 0.206 | — | 0.395 |
+
+Numbers from the 2027-01-01 correction onward: minival bins are excluded from
+training (see that entry; it supersedes the raw numbers in Phases 1–2).
 
 ---
 
@@ -64,6 +68,10 @@ Per-channel mean firing rate of each session compared with S0 (`held-in-calib`).
 ## 2026-12-30: Phase 1, ridge / Wiener filter baseline
 
 Command: `python scripts/ridge_baseline.py` (commit `33ffb9c`)
+
+*Superseded by the 2027-01-01 correction: minival turned out to be a prefix of
+calib, so the numbers below validate on training bins. Corrected: minival
+0.285, zero-shot 0.055, gap 0.230.*
 
 **Setup**
 
@@ -123,6 +131,10 @@ Drift gap (held-in minus held-out): **0.340**
 
 Command: `python scripts/fewshot_ridge.py` (commit `e922654`)
 
+*Superseded by the 2027-01-01 correction below: the base model's alpha was
+picked on leaked minival. Corrected means: zero-shot 0.062, recenter 0.125,
+scratch 0.019, blend 0.123 — recenter and blend now tie.*
+
 **Setup**
 
 - Protocol: each held-out session has two recordings. The first (~50 s) is the
@@ -177,3 +189,104 @@ Remaining gap to held-in minival: **0.204** (blend), from 0.340 zero-shot.
 - GRU baseline, then GRU with per-session read-in layers.
 - Drift monitor prototype: track per-channel mean rates online, flag when to
   recalibrate; recenter is the cheap always-on adaptation to pair with it.
+
+---
+
+## 2027-01-01: Correction, minival is a prefix of calib
+
+Commands: `python scripts/ridge_baseline.py`, `python scripts/fewshot_ridge.py`
+(commit `TBD`)
+
+A first GRU run scored 0.949 on held-in minival, far above anything in the
+FALCON paper (NDT2 Multi, their best, reaches 0.68 held-in on H1). That led to
+a check of the splits: **every held-in minival file is a bit-for-bit prefix of
+the matching held-in-calib file.** FALCON carves minival out of the
+calibration data, so everything trained on full calib was validated on its own
+training bins. Ridge barely benefits (3,520 parameters, ~120k samples), but a
+GRU memorizes, and its early stopping was steering on training data.
+
+Fix: `exclude_minival_bins()` masks the minival prefix out of calib's
+`eval_mask` before fitting, in all three scripts. The bins stay in the arrays
+as causal history; they just stop contributing to the fit. Verified bit-for-bit
+at load time (hard error if the prefix assumption breaks).
+
+Corrected numbers (old → new):
+
+| Quantity | Phase 1–2 (leaked) | Corrected |
+|---|---|---|
+| Ridge `alpha` (picked on minival) | 1e2 | 1e4 |
+| Ridge held-in minival | 0.324 | 0.285 |
+| Ridge held-out zero-shot | -0.016 | 0.055 |
+| Drift gap | 0.340 | 0.230 |
+| Few-shot zero-shot (2nd recording) | -0.003 | 0.062 |
+| Few-shot recenter | 0.100 | 0.125 |
+| Few-shot scratch | 0.019 | 0.019 |
+| Few-shot blend | 0.120 | 0.123 |
+
+**Reading**
+
+- The leak was not just inflating held-in scores; it was hurting held-out.
+  Honest alpha selection picks 100x heavier regularisation, and that model
+  transfers much better (zero-shot -0.016 → 0.055). The "drift gap" in
+  Phases 1–2 was partly an overfitting gap.
+- With the properly regularised base model, recenter (0.125) now matches
+  blend (0.123): beyond the bias shift, linear adaptation on ~50 s buys
+  nothing. Recenter is the best few-shot strategy, and the simplest.
+- Remaining few-shot gap to held-in: 0.160.
+
+---
+
+## 2027-01-01: Phase 3, GRU baseline
+
+Command: `python scripts/gru_baseline.py` (commit `TBD`)
+
+**Setup**
+
+- Single-layer GRU, hidden 256, dropout 0.2, linear readout; 335k parameters.
+  Inputs are per-channel z-scored spike counts (train stats, silent channels
+  get std 1). Causal and stateful: eval streams each recording in one pass,
+  the same path a real-time decoder would use.
+- Masked MSE on scored bins over 256-bin chunks, labels scaled by one global
+  std (keeps the loss aligned with the variance-weighted metric). Adam 1e-3,
+  grad clip 1.0, batch 32, seed 0, CPU (~3 s/epoch).
+- Early stopping on minival R2 (patience 8); minival bins excluded from
+  training per the correction above. Stopped at epoch 18 of 40.
+- Checkpoint with normalisation stats saved to `runs/gru_baseline.pt` for the
+  read-in phase.
+
+**Results**
+
+| Held-in session | $R^2$ | Held-out session | $R^2$ |
+|---|---|---|---|
+| S0 | 0.629 | S6 | 0.169 |
+| S1 | 0.583 | S7 | 0.172 |
+| S2 | 0.611 | S8 | 0.132 |
+| S3 | 0.642 | S9 | 0.200 |
+| S4 | 0.653 | S10 | 0.211 |
+| S5 | 0.492 | S11 | 0.444 |
+| | | S12 | 0.116 |
+| **Mean** | **0.602** | **Mean** | **0.206** |
+
+Drift gap (held-in minus held-out): **0.395**
+
+**Reading**
+
+- Held-in 0.602 doubles ridge (0.285) and sits where the FALCON paper says it
+  should: between their single-session GRU oracle (0.51) and multi-session
+  NDT2 (0.68) on H1's hidden eval — a sanity check that the corrected
+  protocol is measuring the right thing.
+- Zero-shot held-out 0.206 beats ridge zero-shot (0.055), ridge few-shot
+  recenter (0.125), and the paper's zero-shot baselines (WF 0.16, RNN 0.09).
+  The extra capacity helps across days, not just within them.
+- But the gap grows (0.395 vs ridge's 0.230): the GRU gains more held-in than
+  it keeps held-out. S11 is an outlier at 0.444; S12 is weakest (0.116),
+  matching its largest firing-rate drift in Phase 0.
+- The leaked first run (minival 0.949) early-stopped on memorized bins and
+  still only reached 0.174 zero-shot; the honest model transfers better.
+
+**Next**
+
+- GRU with per-session read-in layers, few-shot adapted on held-out calib
+  (recenter's input-mean analogue, learned end to end).
+- Drift monitor prototype: track per-channel mean rates online, flag when to
+  recalibrate.
