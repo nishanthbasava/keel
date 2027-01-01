@@ -52,9 +52,9 @@ def label_scale(recordings: list[Recording]) -> float:
 class GRUDecoder(nn.Module):
     """Spike counts in, velocities out, one bin at a time."""
 
-    def __init__(self, n_channels: int, n_out: int, hidden: int, dropout: float):
+    def __init__(self, n_channels: int, n_out: int, hidden: int, dropout: float, layers: int = 1):
         super().__init__()
-        self.gru = nn.GRU(n_channels, hidden, batch_first=True)
+        self.gru = nn.GRU(n_channels, hidden, num_layers=layers, batch_first=True)
         self.drop = nn.Dropout(dropout)
         self.readout = nn.Linear(hidden, n_out)
 
@@ -84,7 +84,9 @@ def load_decoder(path: Path, device: str = "cpu") -> TorchDecoder:
     saved = ckpt["args"]
     n_channels = len(ckpt["mean"])
     n_out = ckpt["state_dict"]["readout.bias"].shape[0]
-    model = GRUDecoder(n_channels, n_out, saved["hidden"], saved["dropout"]).to(device)
+    model = GRUDecoder(
+        n_channels, n_out, saved["hidden"], saved["dropout"], saved.get("layers", 1)
+    ).to(device)
     model.load_state_dict(ckpt["state_dict"])
     return TorchDecoder(model, ckpt["mean"], ckpt["std"], ckpt["y_scale"], device)
 

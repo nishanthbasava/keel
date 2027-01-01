@@ -25,4 +25,5 @@ python scripts/readin_gru.py       # phase 4: GRU with per-session read-in layer
 python scripts/drift_monitor.py    # phase 5: online drift monitor
 python scripts/realtime.py         # phase 6: streaming decoder + monitor, latency check
 python scripts/strategy_select.py  # phase 7: pick each day's adaptation on its calib tail
+python scripts/sweep_gru.py        # phase 8: input smoothing / capacity sweep
 ```
