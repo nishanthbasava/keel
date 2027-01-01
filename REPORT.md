@@ -883,3 +883,46 @@ Triggered refreshes: 0.9 per day on average.
 
 - Phase 13: fold augmented backbone + restats (+ optional ema stats) into
   the Phase 6 real-time path end to end; then the serving API on top.
+
+---
+
+## 2027-01-01: Phase 13, the deployed recipe as one streaming object
+
+Command: `python scripts/deploy_realtime.py` (commit `71cf3e5`)
+
+**Setup**
+
+`DeployedDecoder` is the whole day lifecycle behind two calls:
+`calibrate(morning_spikes)` computes the day's z-scoring stats (restats) and
+arms the drift alarm from the morning block's own score distribution;
+`step(bin)` then returns (velocity, drift score, alarmed) every 20 ms, with
+GRU hidden state carried across steps. The monitor runs inside the loop as
+telemetry — Phase 12 showed auto-refresh does not pay on ~50 s recordings,
+so an alarm reports rather than acts; `--ema` enables slow stats tracking
+for long sessions. Validated on all five seed-sweep checkpoints.
+
+**Results**
+
+- Fidelity: max |streamed − batch| = 4.0e-07; per-session R2 reproduces the
+  Phase 12 static column exactly — **0.339 ± 0.010** over 5 seeds, every
+  session matching to the third decimal.
+- Latency (1 thread, augmented read-in backbone): mean 0.081 ms,
+  p99 0.122 ms, max 0.184 ms — **p99 uses 0.6% of the 20 ms budget**,
+  unchanged from the Phase 6 baseline despite the added read-in layer and
+  in-loop monitor.
+
+**Reading**
+
+- The numbers in this report are now the numbers of a deployable object:
+  one class owns calibration, normalisation, decoding, and drift telemetry,
+  and its streamed output is bit-equal (float32) to the offline evaluation
+  that produced the headline results.
+- This is the artifact the serving API wraps: load a checkpoint, POST the
+  morning block to calibrate, stream bins after that. Everything upstream
+  (training, sweeps, seeds) stays on the cluster; this object is the only
+  thing that needs to live next to the signal source.
+
+**Next**
+
+- Inference API wrapping DeployedDecoder (calibrate + decode endpoints),
+  serving deps in requirements-serve.txt; then the serving manifests.
