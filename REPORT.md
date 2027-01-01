@@ -820,3 +820,66 @@ Everything before this entry is single-seed (seed 0). Mean ± std over 5 seeds:
 - Phase 12, within-day recalibration: monitor-triggered restats from a
   trailing window, measured against 0.343 ± 0.010 with seeds from the start.
 - Phase 13: fold augmented backbone + restats into the real-time path.
+
+---
+
+## 2027-01-01: Phase 12, within-day recalibration — a null result
+
+Command: `python scripts/adaptive_restats.py` (commit `70472aa`)
+
+**Setup**
+
+Three label-free variants of the deployed recipe, differing only in how the
+z-scoring stats evolve during the day. All causal (bin t uses stats from
+bins < t), all run on the five seed-sweep read-in checkpoints, read-in fixed
+to the mean of the six held-in read-ins:
+
+- **static**: morning calibration stats, frozen (the deployed recipe).
+- **ema**: stats tracked by a causal EMA (30 s halflife), warm-started from
+  the morning stats.
+- **triggered**: Phase 5 monitor watches the stream against the morning
+  stats (threshold = 99th percentile of the day's own calibration scores);
+  on alarm, stats refresh from the trailing 30 s.
+
+**Results** (mean ± std over 5 seeds)
+
+| Session | static | ema | triggered |
+|---|---|---|---|
+| S6 | 0.492 ± 0.057 | 0.485 ± 0.063 | 0.481 ± 0.063 |
+| S7 | 0.201 ± 0.018 | 0.206 ± 0.025 | 0.181 ± 0.019 |
+| S8 | 0.172 ± 0.029 | 0.165 ± 0.036 | 0.146 ± 0.041 |
+| S9 | 0.178 ± 0.039 | 0.176 ± 0.043 | 0.178 ± 0.039 |
+| S10 | 0.374 ± 0.038 | 0.371 ± 0.037 | 0.383 ± 0.040 |
+| S11 | 0.568 ± 0.051 | 0.581 ± 0.028 | 0.557 ± 0.031 |
+| S12 | 0.388 ± 0.054 | 0.385 ± 0.058 | 0.390 ± 0.065 |
+| **Mean** | **0.339 ± 0.010** | 0.338 ± 0.017 | 0.331 ± 0.014 |
+
+Triggered refreshes: 0.9 per day on average.
+
+**Reading**
+
+- **Within-day adaptation buys nothing on this benchmark, and the reason is
+  structural**: the held-out eval recordings are ~50 s long. There is
+  hardly any "within-day" for the adapters to exploit — the drift that
+  matters happens between the morning block and the eval block, and static
+  restats already absorbs exactly that. S9, the day that motivated this
+  phase (Phase 9's tail-vs-eval collapse), shows static = triggered to
+  three decimals on the augmented backbone.
+- Triggered slightly *hurts* where it fires (S7, S8): a 30 s trailing
+  window is a noisier stats estimate than the 50 s morning block, so a
+  refresh without real drift is a small step backwards.
+- The machinery is sound — the tests inject mean shifts and verify both
+  adapters track them causally — so this is a limitation of the local
+  proxy, not of the method. In a real deployment with hours-long sessions,
+  the ema variant is what to ship: here it costs nothing (0.338 vs 0.339)
+  and it is the only one of the three that handles slow drift at all.
+- static here is 0.339 ± 0.010 vs Phase 11's restats 0.343 ± 0.010; the
+  small difference is definitional (this script uses a clean held-in-only
+  mean read-in rather than Phase 4's sequentially-grown one) and within
+  noise.
+- Deployed recipe unchanged: **augmented backbone + restats (static)**.
+
+**Next**
+
+- Phase 13: fold augmented backbone + restats (+ optional ema stats) into
+  the Phase 6 real-time path end to end; then the serving API on top.
